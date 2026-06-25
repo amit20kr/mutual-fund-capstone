@@ -7,6 +7,7 @@ __pycache__/
 
 # Raw data & database (large files — PDF Section 7.2 warns about this)
 data/raw/*.csv
+data/processed/*.csv
 data/db/*.db
 
 # Power BI (binary, not diffable)

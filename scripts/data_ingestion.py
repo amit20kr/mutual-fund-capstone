@@ -4,9 +4,7 @@ import os
 RAW_PATH = "data/raw/"
 PROCESSED_PATH = "data/processed/"
 
-# ─────────────────────────────────────────────
-# STEP 1: Load all 10 CSVs and print diagnostics
-# ─────────────────────────────────────────────
+# Load all 10 CSVs and print diagnostion
 
 def load_all_csvs(path=RAW_PATH):
     csv_files = sorted([f for f in os.listdir(path) if f.endswith(".csv")])
@@ -40,9 +38,7 @@ def load_all_csvs(path=RAW_PATH):
     return dataframes, anomalies
 
 
-# ─────────────────────────────────────────────
-# STEP 2: Explore fund_master
-# ─────────────────────────────────────────────
+# Explore fund_master
 
 def explore_fund_master(df):
     """
@@ -73,9 +69,7 @@ def explore_fund_master(df):
     print("AMFI codes are 6-digit identifiers assigned by SEBI to each mutual fund scheme.")
 
 
-# ─────────────────────────────────────────────
-# STEP 3: Validate AMFI codes
-# ─────────────────────────────────────────────
+# Validate AMFI codes
 
 def validate_amfi_codes(fund_master_df, nav_history_df):
     print("\n" + "="*55)
@@ -121,9 +115,7 @@ def validate_amfi_codes(fund_master_df, nav_history_df):
     return missing_in_history
 
 
-# ─────────────────────────────────────────────
 # MAIN
-# ─────────────────────────────────────────────
 
 if __name__ == "__main__":
     # Load all datasets
