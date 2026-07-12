@@ -5,14 +5,6 @@ __pycache__/
 *.pyo
 .env
 
-# Raw data & database (large files — PDF Section 7.2 warns about this)
-data/raw/*.csv
-data/processed/*.csv
-data/db/*.db
-
-# Power BI (binary, not diffable)
-*.pbix
-
 # Jupyter checkpoints
 .ipynb_checkpoints/
 
@@ -20,3 +12,9 @@ data/db/*.db
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Deprecated archive (not part of submission)
+_archive_old_db/
+
+# Unused files archive
+_unused_files/
