@@ -1,11 +1,13 @@
 import os
-import sys
-import glob
 import logging
 import sqlite3
+from contextlib import closing
+from tempfile import TemporaryDirectory
 import pandas as pd
 from pathlib import Path
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event, inspect
+from data_contracts import SIP_REFERENCE, SIP_TOLERANCE_CRORE, reconcile_sip
+from fetch_real_funds import SNAPSHOT, UNIVERSE
 from real_fund_lab import adjust_unit_changes, load_real_navs, window_tables
 
 # Configure logging
@@ -22,31 +24,31 @@ PROCESSED_DIR = BASE_DIR / "data" / "processed"
 DB_PATH = BASE_DIR / "data" / "db" / "mf_analytics.db"
 SCHEMA_PATH = BASE_DIR / "sql" / "schema.sql"
 
-os.makedirs(PROCESSED_DIR, exist_ok=True)
-os.makedirs(DB_PATH.parent, exist_ok=True)
 
 # ---------------------------------------------------------
 # 1. DATA CLEANING
 # ---------------------------------------------------------
 def clean_nav_history(df):
-    logging.info("Cleaning NAV History...")
-    df['date'] = pd.to_datetime(df['date'], format='mixed', dayfirst=True)
-    df = df[df['nav'] > 0].copy()
-    df.sort_values(by=['amfi_code', 'date'], inplace=True)
-    
-    def reindex_group(group):
-        group = group.set_index('date')
-        if not group.empty:
-            full_idx = pd.date_range(start=group.index.min(), end=group.index.max(), freq='B')
-            group = group.reindex(full_idx)
-            group['amfi_code'] = group['amfi_code'].ffill()
-            group['nav'] = group['nav'].ffill()
-        return group.reset_index().rename(columns={'index': 'date'})
+    frame = df.copy()
+    frame["date"] = pd.to_datetime(frame["date"], format="mixed", dayfirst=True)
+    frame = frame.loc[frame["nav"].gt(0)].drop_duplicates()
+    if frame.duplicated(["amfi_code", "date"]).any():
+        raise ValueError("Conflicting NAVs for the same simulated fund and date")
 
-    df = df.groupby('amfi_code').apply(reindex_group).reset_index(drop=True)
-    df.drop_duplicates(subset=['amfi_code', 'date'], inplace=True)
-    df['daily_return'] = df.groupby('amfi_code')['nav'].pct_change()
-    return df
+    parts = []
+    for code, nav in frame.groupby("amfi_code"):
+        series = nav.set_index("date")["nav"].sort_index()
+        dates = pd.date_range(series.index.min(), series.index.max(), freq="B")
+        if not dates.empty:
+            filled = series.reindex(dates, method="ffill")
+            parts.append(pd.DataFrame({
+                "amfi_code": code, "date": dates, "nav": filled.to_numpy(),
+                "daily_return": filled.pct_change().to_numpy(),
+            }))
+    if not parts:
+        raise ValueError("No usable simulated NAV history")
+    return pd.concat(parts, ignore_index=True)
+
 
 # Fund-master benchmark names -> index_name keys used in 10_benchmark_indices.csv / fact_benchmark.
 # compute_metrics.py and validate_data_realism.py look benchmarks up by these keys.
@@ -101,129 +103,110 @@ def clean_scheme_performance(df):
         df['max_drawdown_pct'] = -df['max_drawdown_pct'].abs()
     return df
 
-def clean_generic(df, filename):
-    logging.info(f"Generic cleaning for {filename}...")
-    df.dropna(how='all', inplace=True)
-    return df
+TABLE_INPUTS = {
+    "01_fund_master.csv": ("dim_fund", {}),
+    "02_nav_history.csv": ("fact_nav", {"date": "nav_date"}),
+    "03_aum_by_fund_house.csv": ("fact_aum", {"date": "aum_date"}),
+    "04_monthly_sip_inflows.csv": ("fact_sip_industry", {}),
+    "05_category_inflows.csv": ("fact_category_inflows", {}),
+    "07_scheme_performance.csv": ("fact_performance", {}),
+    "08_investor_transactions.csv": ("fact_transactions", {
+        "transaction_date": "tx_date", "date": "tx_date",
+        "amount_inr": "amount", "transaction_id": "tx_id",
+    }),
+    "09_portfolio_holdings.csv": ("fact_portfolio", {}),
+    "10_benchmark_indices.csv": ("fact_benchmark", {"date": "benchmark_date"}),
+}
+CLEANERS = {
+    "01_fund_master.csv": clean_fund_master,
+    "02_nav_history.csv": clean_nav_history,
+    "07_scheme_performance.csv": clean_scheme_performance,
+    "08_investor_transactions.csv": clean_investor_transactions,
+}
+FOLIO_FILE = "06_industry_folio_count.csv"
+SIP_FILE = "04_monthly_sip_inflows.csv"
+AUM_REFERENCE = BASE_DIR / "data/reference/amfi_aum_2025_q4.csv"
+DATE_COLUMNS = {
+    "fact_nav": "nav_date", "fact_aum": "aum_date",
+    "fact_transactions": "tx_date", "fact_benchmark": "benchmark_date",
+}
 
-def run_cleaning_stage():
-    file_mapping = {
-        '01_fund_master.csv': clean_fund_master,
-        '02_nav_history.csv': clean_nav_history,
-        '07_scheme_performance.csv': clean_scheme_performance,
-        '08_investor_transactions.csv': clean_investor_transactions
-    }
-    
-    # Process mapped files
-    for filename, clean_func in file_mapping.items():
-        filepath = RAW_DIR / filename
-        if filepath.exists():
-            df = pd.read_csv(filepath)
-            df = clean_func(df)
-            df.to_csv(PROCESSED_DIR / filename, index=False)
-            logging.info(f"Cleaned {filename}")
-            
-    # Process generic files
-    for filepath in glob.glob(str(RAW_DIR / '*.csv')):
-        filename = os.path.basename(filepath)
-        if filename not in file_mapping and not filename.startswith('live_fetched_'):
-            df = pd.read_csv(filepath)
-            df = clean_generic(df, filename)
-            df.to_csv(PROCESSED_DIR / filename, index=False)
-            logging.info(f"Cleaned {filename}")
 
-# ---------------------------------------------------------
-# 2. DATABASE LOAD
-# ---------------------------------------------------------
-def init_db():
-    if DB_PATH.exists():
-        os.remove(DB_PATH)
-    conn = sqlite3.connect(DB_PATH)
-    with open(SCHEMA_PATH, 'r', encoding='utf-8') as f:
-        conn.executescript(f.read())
-    conn.close()
+def read_inputs():
+    expected = [*(RAW_DIR / filename for filename in TABLE_INPUTS), RAW_DIR / FOLIO_FILE,
+                SNAPSHOT, UNIVERSE, SIP_REFERENCE, AUM_REFERENCE]
+    missing = [str(path) for path in expected if not path.is_file()]
+    if missing:
+        raise FileNotFoundError("Missing required inputs: " + ", ".join(missing))
+    difference = reconcile_sip(RAW_DIR / SIP_FILE)["difference_crore"].abs()
+    if difference.gt(SIP_TOLERANCE_CRORE).any():
+        raise ValueError("Monthly SIP contributions differ from the frozen AMFI reference")
+    frames = {}
+    for filename in (*TABLE_INPUTS, FOLIO_FILE):
+        frame = pd.read_csv(RAW_DIR / filename).dropna(how="all")
+        if filename in CLEANERS:
+            frame = CLEANERS[filename](frame)
+        if frame.empty:
+            raise ValueError(f"Required input is empty after cleaning: {filename}")
+        frames[filename] = frame
+    return frames
 
-def load_table(engine, csv_filename, table_name, date_cols=None):
-    """Returns True on success/skip-by-design, False if the load failed."""
-    filepath = PROCESSED_DIR / csv_filename
-    if not filepath.exists():
-        logging.warning(f"{csv_filename} not found - {table_name} left empty")
-        return False
-        
-    df = pd.read_csv(filepath)
-    if date_cols:
-        for col in date_cols:
-            if col in df.columns:
-                df[col] = pd.to_datetime(df[col]).dt.strftime('%Y-%m-%d')
-                
-    if table_name == 'fact_nav' and 'date' in df.columns:
-        df.rename(columns={'date': 'nav_date'}, inplace=True)
-    if table_name == 'fact_transactions':
-        # Raw column names: transaction_date, amount_inr (schema: tx_date, amount)
-        df.rename(columns={'transaction_date': 'tx_date', 'date': 'tx_date',
-                           'amount_inr': 'amount', 'transaction_id': 'tx_id'}, inplace=True)
-        if 'tx_date' in df.columns:
-            df['tx_date'] = pd.to_datetime(df['tx_date']).dt.strftime('%Y-%m-%d')
-        if 'tx_id' not in df.columns:
-            df['tx_id'] = [f"TX{i:06d}" for i in range(1, len(df)+1)]
-    if table_name == 'fact_aum' and 'date' in df.columns:
-        df.rename(columns={'date': 'aum_date'}, inplace=True)
-    if table_name == 'fact_benchmark' and 'date' in df.columns:
-        df.rename(columns={'date': 'benchmark_date'}, inplace=True)
-        
-    try:
-        from sqlalchemy import inspect
-        db_cols = [col['name'] for col in inspect(engine).get_columns(table_name)]
-        dropped = [c for c in df.columns if c not in db_cols]
-        if dropped:
-            logging.info(f"{table_name}: columns not in schema, skipped: {dropped}")
-        df_to_insert = df[[c for c in df.columns if c in db_cols]]
-        df_to_insert.to_sql(table_name, engine, if_exists='append', index=False)
-        logging.info(f"Loaded {table_name}: {len(df_to_insert)} rows")
-        return True
-    except Exception as e:
-        logging.error(f"Failed to load {table_name}: {e}")
-        return False
 
-def run_db_load_stage():
-    init_db()
-    engine = create_engine(f"sqlite:///{DB_PATH}")
-    real_nav, _ = adjust_unit_changes(load_real_navs())
-    real_aum = pd.read_csv(BASE_DIR / "data/reference/amfi_aum_2025_q4.csv").rename(
-        columns={"quarter_end": "aum_date"}
-    )
-    
-    # dim_date: append into the schema-defined table (replace would drop its PRIMARY KEY and break FK references)
-    date_range = pd.date_range(start=min("2022-01-01", real_nav.date.min().date().isoformat()),
-                              end=max("2026-06-30", real_nav.date.max().date().isoformat()), freq="D")
+def connect_writer(path):
+    engine = create_engine(f"sqlite:///{path}")
+
+    @event.listens_for(engine, "connect")
+    def enable_foreign_keys(dbapi_connection, _):
+        dbapi_connection.execute("PRAGMA foreign_keys = ON")
+
+    return engine
+
+
+def prepare_tables(frames):
+    tables = {}
+    for filename, (table, aliases) in TABLE_INPUTS.items():
+        frame = frames[filename].rename(columns=aliases)
+        if table in DATE_COLUMNS:
+            column = DATE_COLUMNS[table]
+            dates = pd.to_datetime(frame[column])
+            if dates.isna().any():
+                raise ValueError(f"{filename} has a missing required date")
+            frame[column] = dates.dt.strftime("%Y-%m-%d")
+        if table == "fact_transactions" and "tx_id" not in frame:
+            frame["tx_id"] = [f"TX{i:06d}" for i in range(1, len(frame) + 1)]
+        tables[table] = frame
+    return tables
+
+
+def load_database(path, tables, nav, aum):
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    starts = [tables[table][column].min() for table, column in DATE_COLUMNS.items()]
+    ends = [tables[table][column].max() for table, column in DATE_COLUMNS.items()]
+    dates = pd.date_range(min(*starts, nav.date.min().date().isoformat(), aum.aum_date.min()),
+                          max(*ends, nav.date.max().date().isoformat(), aum.aum_date.max()), freq="D")
     dim_date = pd.DataFrame({
-        'date_id': date_range.strftime('%Y-%m-%d'),
-        'year': date_range.year,
-        'month': date_range.month,
-        'quarter': date_range.quarter,
-        'is_weekday': (date_range.weekday < 5).astype(int)
+        "date_id": dates.strftime("%Y-%m-%d"), "year": dates.year, "month": dates.month,
+        "quarter": dates.quarter, "is_weekday": (dates.weekday < 5).astype(int),
     })
-    dim_date.to_sql('dim_date', engine, if_exists='append', index=False)
-    
-    load_map = [
-        ('01_fund_master.csv', 'dim_fund', None),
-        ('02_nav_history.csv', 'fact_nav', ['date']),
-        ('08_investor_transactions.csv', 'fact_transactions', ['date']),
-        ('07_scheme_performance.csv', 'fact_performance', None),
-        ('09_portfolio_holdings.csv', 'fact_portfolio', None),
-        ('03_aum_by_fund_house.csv', 'fact_aum', ['date']),
-        ('04_monthly_sip_inflows.csv', 'fact_sip_industry', None), 
-        ('05_category_inflows.csv', 'fact_category_inflows', None),
-        ('10_benchmark_indices.csv', 'fact_benchmark', ['date'])
-    ]
-    
-    failed = []
-    for filename, table, dates in load_map:
-        if not load_table(engine, filename, table, dates):
-            failed.append(table)
-    add_real_tables(engine, real_nav, real_aum)
-    engine.dispose()
-    return failed
+    engine = connect_writer(path)
+    try:
+        with engine.begin() as connection:
+            dim_date.to_sql("dim_date", connection, if_exists="append", index=False)
+            for table, frame in tables.items():
+                columns = {col["name"] for col in inspect(connection).get_columns(table)}
+                frame[[name for name in frame.columns if name in columns]].to_sql(
+                    table, connection, if_exists="append", index=False
+                )
+                logging.info("Loaded %s: %s rows", table, len(frame))
+        add_real_tables(engine, nav, aum)
+        with engine.connect() as connection:
+            if connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+                raise ValueError("Candidate database failed foreign_key_check")
+            if connection.exec_driver_sql("PRAGMA integrity_check").scalar() != "ok":
+                raise ValueError("Candidate database failed integrity_check")
+    finally:
+        engine.dispose()
 
 
 def add_real_tables(engine, nav, aum):
@@ -244,22 +227,24 @@ def add_real_tables(engine, nav, aum):
         active.to_sql("real_active_window", connection, if_exists="append", index=False)
         sip.to_sql("real_sip_window", connection, if_exists="append", index=False)
 
-# ---------------------------------------------------------
-# 3. PIPELINE ORCHESTRATOR
-# ---------------------------------------------------------
-def main():
-    logging.info("Starting monolithic ETL Pipeline...")
-    
-    logging.info("--- STAGE 1: Data Cleaning ---")
-    run_cleaning_stage()
-    
-    logging.info("--- STAGE 2: Database Load ---")
-    failed = run_db_load_stage()
-    if failed:
-        logging.error(f"ETL finished WITH ERRORS. Tables not loaded: {failed}")
-        sys.exit(1)
-    
-    logging.info("ETL Pipeline completed successfully.")
+def run_pipeline():
+    frames = read_inputs()
+    tables = prepare_tables(frames)
+    real_nav, _ = adjust_unit_changes(load_real_navs())
+    aum = pd.read_csv(AUM_REFERENCE).rename(columns={"quarter_end": "aum_date"})
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=DB_PATH.parent, prefix=".etl-") as directory:
+        stage = Path(directory)
+        database = stage / DB_PATH.name
+        for filename, frame in frames.items():
+            frame.to_csv(stage / filename, index=False)
+        load_database(database, tables, real_nav, aum)
+        os.replace(database, DB_PATH)
+        for filename in frames:
+            os.replace(stage / filename, PROCESSED_DIR / filename)
+    logging.info("ETL completed: published a checked database and updated processed inputs.")
+
 
 if __name__ == "__main__":
-    main()
+    run_pipeline()

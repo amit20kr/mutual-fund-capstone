@@ -20,6 +20,13 @@ python scripts/real_fund_lab.py
 python scripts/validate_data_realism.py
 ```
 
+Install development requirements and run the ten data-contract checks with one command after setup.
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
 Optional online refresh: `python scripts/fetch_real_funds.py`. It verifies the entire scheme roster before publishing an updated NAV snapshot. Rebuild the warehouse and analytics after a successful refresh. The frozen roster lists each approved code, growth ISIN, category, source endpoint and benchmark flag.
 
 ## Evidence

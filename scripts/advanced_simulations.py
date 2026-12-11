@@ -6,16 +6,15 @@ mfapi.in NAVs (via scripts/real_fund_lab.py), not on the simulated table, so cor
 fat tails and crash behaviour are genuine.
 
 Method (kept deliberately simple so it can be explained in an interview):
-  * Window: last 5 years of daily returns, common dates only.
+  * Window: up to five years of returns between shared NAV dates.
   * Markowitz: long-only, fully invested, max 40% in any one fund. Annualised mean = daily mean x 252,
     covariance x 252. Frontier solved with SLSQP; 20,000 random portfolios shown for context.
   * Monte Carlo: Rs 10,000/month SIP for 10 years. Each month draws a random 21-trading-day block of
     the portfolio's real daily returns (block bootstrap, 10,000 paths, seed 42).
 
-Limits (say these out loud): the window is only 5 years and includes a strong mid/small-cap run, so
-past mean returns are optimistic and noisy; the optimiser is in-sample; bootstrapping assumes the
-return distribution of 2021-2026 repeats; the 40% cap forces at least 60% into equity when the only
-debt fund is capped, which is why the 60/40 reference sits close to the optimum.
+The equity-only sample uses historical estimated means and covariance. The optimizer is
+in-sample and the bootstrap resamples blocks of historical returns. Treat both as appendix
+examples of sensitivity to the fitted sample.
 
 Outputs:
   reports/adv_analytics/06_monte_carlo_nav_projection.png
@@ -47,12 +46,11 @@ SIP_YEARS, N_SIMS, BLOCK, SEED = 10, 10_000, 21, 42
 def get_returns():
     df, _ = adjust_unit_changes(load_real_navs())
     S = series_by_code(df)
-    meta = df.groupby("amfi_code")[["fund", "category"]].first()
     prices = pd.DataFrame(S).dropna()
     R = prices.pct_change().dropna()
-    R = R.loc[R.index[-1] - pd.DateOffset(years=YEARS):]
-    cats = {c: "Equity" for c in S}
-    return R, cats
+    if R.empty:
+        raise ValueError("The appendix requires overlapping NAV history")
+    return R.loc[R.index[-1] - pd.DateOffset(years=YEARS):]
 
 
 # ------------------------------------------------------------ Markowitz
@@ -91,17 +89,7 @@ def frontier(R: pd.DataFrame):
     return dict(mu=mu, cov=cov, w_min=w_min, w_max=w_max, curve=np.array(curve), rand=rp, perf=perf)
 
 
-def reference_weights(R, cats):
-    eq = [c for c in R.columns if cats[c] == "Equity"]
-    debt = [c for c in R.columns if cats[c] == "Debt"]
-    w = pd.Series(0.0, index=R.columns)
-    if eq and debt:
-        w[eq] = 0.60 / len(eq)
-        w[debt] = 0.40 / len(debt)
-    return w, eq, debt
-
-
-def plot_frontier(R, F, w60, cats):
+def plot_frontier(R, F):
     fig, ax = plt.subplots(figsize=(10, 6.2))
     sc = ax.scatter(F["rand"][:, 1] * 100, F["rand"][:, 0] * 100, c=(F["rand"][:, 0] - RF) / F["rand"][:, 1],
                     cmap="viridis", s=6, alpha=0.5)
@@ -166,11 +154,10 @@ def plot_mc(results, invested, benchmark_corpus):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    R, cats = get_returns()
+    R = get_returns()
     print(f"Window: {R.index[0].date()} to {R.index[-1].date()} | {len(R)} days | funds: {list(R.columns)}")
 
     F = frontier(R)
-    w60, eq, debt = reference_weights(R, cats)
     rows = []
     for name, w in [("Max Sharpe (max 40%/fund)", F["w_max"]), ("Min volatility", F["w_min"])]:
         r, v = F["perf"](np.asarray(w))
@@ -178,12 +165,10 @@ def main():
                          **{str(c): round(x, 3) for c, x in zip(R.columns, w)}))
     fw = pd.DataFrame(rows)
     fw.round(4).to_csv(PROC / "real_frontier_weights.csv", index=False)
-    plot_frontier(R, F, w60, cats)
+    plot_frontier(R, F)
 
     rng = np.random.default_rng(SEED)
-    port = {"100% equity (equal weight)": R[eq].mean(axis=1) if eq else R.mean(axis=1)}
-    if eq and debt:
-        port["60/40 equity/debt"] = R @ w60
+    port = {"100% equity (equal weight)": R.mean(axis=1)}
     months = SIP_YEARS * 12
     r_m = RF / 12
     bench = SIP_AMOUNT * (((1 + r_m) ** np.arange(1, months + 1) - 1) / r_m) * (1 + r_m)

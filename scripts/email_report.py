@@ -1,16 +1,12 @@
-import smtplib
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
+from html import escape
 import pandas as pd
 from pathlib import Path
-import os
 import datetime
 
-# B5: Automated HTML email report generator
+BASE_DIR = Path(__file__).resolve().parents[1]
 
 def generate_email_html():
-    base_dir = Path(__file__).resolve().parent.parent
-    scorecard_path = base_dir / 'fund_performance' / 'fund_scorecard.csv'
+    scorecard_path = BASE_DIR / 'fund_performance' / 'fund_scorecard.csv'
     
     if not scorecard_path.exists():
         return "<p>Error: fund_scorecard.csv not found. Run python scripts/compute_metrics.py first.</p>"
@@ -36,7 +32,7 @@ def generate_email_html():
         <h2>Mutual Fund Analytics: Weekly SIMULATED ranking</h2>
         <p>Report generated on: {datetime.date.today().strftime('%Y-%m-%d')}</p>
         
-        <h3>Top 5 Funds by Overall Score</h3>
+        <h3>SIMULATED — Top 5 funds by overall score</h3>
         <table>
           <tr><th>Scheme Name</th><th>Category</th><th>3Y CAGR</th><th>Sharpe Ratio</th></tr>
     """
@@ -44,8 +40,8 @@ def generate_email_html():
     for _, row in top_5.iterrows():
         html += f"""
           <tr>
-            <td>{row['scheme_name']}</td>
-            <td>{row['category']}</td>
+            <td>{escape(str(row['scheme_name']))}</td>
+            <td>{escape(str(row['category']))}</td>
             <td>{row['cagr_3y'] * 100:.1f}%</td>
             <td>{row['sharpe_ratio']:.2f}</td>
           </tr>
@@ -61,39 +57,11 @@ def generate_email_html():
     """
     return html
 
-def send_email():
-    sender_email = os.environ.get("SMTP_USER", "dummy@example.com")
-    sender_password = os.environ.get("SMTP_PASS", "dummy_pass")
-    recipient_email = os.environ.get("EMAIL_TO", "admin@example.com")
-    smtp_server = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
-    smtp_port = int(os.environ.get("SMTP_PORT", 587))
-    
-    html_content = generate_email_html()
-    
-    msg = MIMEMultipart('alternative')
-    msg['Subject'] = f"Mutual Fund Analytics SIMULATED ranking - {datetime.date.today()}"
-    msg['From'] = sender_email
-    msg['To'] = recipient_email
-    
-    part = MIMEText(html_content, 'html')
-    msg.attach(part)
-    
-    # In a real environment with credentials, we would send the email:
-    # try:
-    #     server = smtplib.SMTP(smtp_server, smtp_port)
-    #     server.starttls()
-    #     server.login(sender_email, sender_password)
-    #     server.sendmail(sender_email, recipient_email, msg.as_string())
-    #     server.quit()
-    #     print("Email sent successfully!")
-    # except Exception as e:
-    #     print(f"Error sending email: {e}")
-    
-    print("Email script executed successfully. HTML content generated.")
-    preview_path = Path(__file__).resolve().parent.parent / "reports" / "email_preview.html"
+def write_preview():
+    preview_path = BASE_DIR / "reports" / "email_preview.html"
     with open(preview_path, "w", encoding="utf-8") as f:
-        f.write(html_content)
+        f.write(generate_email_html())
     print(f"Preview saved to {preview_path}")
 
 if __name__ == "__main__":
-    send_email()
+    write_preview()

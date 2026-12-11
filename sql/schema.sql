@@ -1,6 +1,5 @@
 -- Enable foreign keys
 PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
 
 -- Dimension Tables
 CREATE TABLE IF NOT EXISTS dim_fund (

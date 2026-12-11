@@ -19,9 +19,24 @@ STATEMENTS = ROOT / "sql/queries.sql"
 st.set_page_config(page_title="Mutual Fund Analytics", page_icon="📊", layout="wide")
 
 
-def query(statement, params=()):
-    with closing(sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True)) as connection:
+@st.cache_data(show_spinner=False)
+def cached_query(path, mtime_ns, statement, params):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
         return pd.read_sql_query(statement, connection, params=params)
+
+
+def query(statement, params=()):
+    return cached_query(DB, DB.stat().st_mtime_ns, statement, params)
+
+
+@st.cache_data(show_spinner=False)
+def cached_csv(path, mtime_ns):
+    return pd.read_csv(path)
+
+
+def read_csv(path):
+    return cached_csv(path, path.stat().st_mtime_ns)
 
 
 def question_query(number):
@@ -120,7 +135,7 @@ def nav_history(source, codes, start, end):
 
 
 def real_funds():
-    score = pd.read_csv(PERFORMANCE / "real_funds_scorecard.csv")
+    score = read_csv(PERFORMANCE / "real_funds_scorecard.csv")
     if score.empty:
         st.info("Run the offline Real Funds Lab against the verified snapshot to create the scorecard.")
         return
@@ -147,15 +162,15 @@ def data_trust():
         st.info("Run the offline provenance validator to generate the data trust report.")
     audit = PROCESSED / "fund_code_audit.csv"
     if audit.is_file():
-        table("REAL / SIMULATED — Provider codes and isolated sandbox identities", pd.read_csv(audit))
+        table("REAL / SIMULATED — Provider codes and isolated sandbox identities", read_csv(audit))
     breaks = PROCESSED / "real_nav_adjustments.csv"
     if breaks.is_file():
-        table("REAL — Quarantined NAV breaks", pd.read_csv(breaks))
+        table("REAL — Quarantined NAV breaks", read_csv(breaks))
 
 
 def sandbox():
     st.info("SIMULATED method demonstrations. Fund labels and investor transactions do not describe real performance.")
-    score = pd.read_csv(PERFORMANCE / "fund_scorecard.csv")
+    score = read_csv(PERFORMANCE / "fund_scorecard.csv")
     if score.empty:
         st.info("Run the offline metrics script to generate the simulated scorecard.")
         return
@@ -203,5 +218,5 @@ try:
         data_trust()
     else:
         sandbox()
-except (OSError, sqlite3.Error, pd.errors.DatabaseError, pd.errors.ParserError, pd.errors.EmptyDataError, KeyError):
-    st.warning("This page needs the rebuilt offline inputs. Run the setup commands in README.md.")
+except (OSError, sqlite3.Error, pd.errors.DatabaseError, ValueError, KeyError):
+    st.warning(f"{page} inputs are missing or unreadable. Run the offline build in README.md.")
