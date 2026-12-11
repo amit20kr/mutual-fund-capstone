@@ -1,130 +1,114 @@
-"""
-fetch_real_funds.py - Add MORE real funds, plus a Nifty 50 index fund as a benchmark proxy.
+"""Refresh the complete approved direct-growth universe from mfapi.in."""
 
-Run once, with internet, from the project root:
-    python scripts/fetch_real_funds.py
-    python scripts/real_fund_lab.py
-    python scripts/advanced_simulations.py
-
-Why name-matching instead of hard-coded codes: an earlier version of this project used AMFI codes
-that belonged to different funds than their labels. Here every code is chosen by searching
-mfapi.in, matching on the scheme NAME, and then verified (Direct + Growth plan, recent NAV, long
-history). The chosen codes are written to data/raw/real_funds_catalog.csv as an audit trail.
-
-Output: data/raw/real_funds_nav.csv (date dd-mm-yyyy, nav, amfi_code, fund_house, scheme_name)
-"""
-import re
+import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import requests
 
-BASE = Path(__file__).resolve().parent.parent
-RAW = BASE / "data" / "raw"
+from data_contracts import ROOT, write_csv
+
 API = "https://api.mfapi.in/mf"
-MIN_ROWS, MAX_STALE_DAYS = 1500, 10
-ALWAYS = ["direct", "growth"]
-EXCLUDE = ["idcw", "dividend", "payout", "bonus", "regular", "etf", "fund of fund", "fof", "segregated",
-           "reinvest", "weekly", "monthly", "quarterly", "annual", "next 50", "equal weight", "momentum",
-           "quality", "alpha", "low vol", "value", "arbitrage", "tri"]
-
-# (what we want, [(search text, [name must contain all], [name must not contain any]), ...] tried in order)
-TARGETS = [
-    ("Nifty 50 index fund (benchmark proxy)", [
-        ("UTI Nifty 50 Index", ["uti", "nifty 50 index"], []),
-        ("HDFC Index Fund Nifty 50", ["hdfc", "index", "nifty 50"], []),
-        ("ICICI Prudential Nifty 50 Index", ["icici", "nifty 50 index"], [])]),
-    ("Parag Parikh Flexi Cap", [("Parag Parikh Flexi Cap", ["parag parikh", "flexi cap"], [])]),
-    ("HDFC Flexi Cap", [("HDFC Flexi Cap", ["hdfc", "flexi cap"], [])]),
-    ("Mirae Asset Large Cap", [("Mirae Asset Large Cap", ["mirae", "large cap"], ["mid", "emerging"]),
-                               ("Mirae Asset Bluechip", ["mirae", "bluechip"], ["mid"])]),
-    ("ICICI Prudential Large Cap", [("ICICI Prudential Large Cap", ["icici", "large cap"], ["mid"]),
-                                    ("ICICI Prudential Bluechip", ["icici", "bluechip"], [])]),
-    ("Axis Midcap", [("Axis Midcap", ["axis", "midcap"], [])]),
-    ("Kotak Midcap", [("Kotak Midcap", ["kotak", "midcap"], []),
-                      ("Kotak Emerging Equity", ["kotak", "emerging equity"], [])]),
-    ("Nippon India Small Cap", [("Nippon India Small Cap", ["nippon", "small cap"], [])]),
-    ("HDFC Corporate Bond", [("HDFC Corporate Bond", ["hdfc", "corporate bond"], [])]),
-]
+UNIVERSE = ROOT / "data/reference/real_scheme_universe.csv"
+SNAPSHOT = ROOT / "data/raw/real_funds_nav.csv"
 
 
-def get_json(url, retries=3):
-    for attempt in range(1, retries + 1):
+def read_universe(path=UNIVERSE):
+    schemes = pd.read_csv(path)
+    if (not schemes["amfi_code"].is_unique or not schemes["isin_growth"].is_unique
+            or not schemes["is_benchmark"].isin([0, 1]).all()
+            or schemes["is_benchmark"].sum() != 1):
+        raise ValueError("The universe must contain unique scheme/ISIN keys and one benchmark")
+    benchmark = schemes.loc[schemes["is_benchmark"].eq(1)].iloc[0]
+    if benchmark["category"] != "Index" or "nifty 50" not in benchmark["scheme_name"].lower():
+        raise ValueError("The benchmark must be a Nifty 50 index plan")
+    return schemes
+
+
+def validate_history(frame, expected, as_of, min_rows=750, max_stale_days=10):
+    dates = pd.to_datetime(frame["date"], format="%d-%m-%Y")
+    nav = pd.to_numeric(frame["nav"])
+    if (len(dates) < min_rows or dates.isna().any() or dates.duplicated().any()
+            or not np.isfinite(nav).all() or nav.le(0).any()):
+        raise ValueError(f"{expected.amfi_code} has incomplete, duplicate or invalid NAV observations")
+    age = (pd.Timestamp(as_of) - dates.max()).days
+    if not 0 <= age <= max_stale_days:
+        raise ValueError(f"{expected.amfi_code} has a stale or future NAV date")
+    return pd.DataFrame({
+        "amfi_code": expected.amfi_code,
+        "date": dates.dt.strftime("%Y-%m-%d"),
+        "nav": nav,
+        "retrieved_on": as_of.isoformat(),
+    }).sort_values("date")
+
+
+def request_history(session, expected):
+    url = f"{API}/{int(expected.amfi_code)}"
+    for attempt in range(3):
         try:
-            r = requests.get(url, timeout=15)
-            r.raise_for_status()
-            return r.json()
-        except Exception as e:  # network or JSON problems
-            print(f"    [attempt {attempt}/{retries} failed] {e}")
-            time.sleep(2)
-    return None
+            response = session.get(url, timeout=(5, 18))
+            response.raise_for_status()
+            return response.json()
+        except (requests.RequestException, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
 
 
-def has(text, term):
-    """Whole-word match, so 'tri' does not hit 'Industries' and 'mid' does not hit 'Midcap'."""
-    return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
+def verify_identity(payload, expected):
+    meta = payload["meta"]
+    actual = " ".join(meta["scheme_name"].lower().split())
+    required = " ".join(expected.scheme_name.lower().split())
+    if (int(meta["scheme_code"]) != expected.amfi_code or actual != required
+            or meta.get("isin_growth") != expected.isin_growth
+            or "direct" not in actual or "growth" not in actual
+            or any(term in actual for term in ("idcw", "dividend", "payout"))):
+        raise ValueError(f"{expected.amfi_code} did not match the approved direct-growth identity")
 
 
-def candidates(query, must, bad):
-    res = get_json(f"{API}/search?q={requests.utils.quote(query)}") or []
-    out = []
-    for item in res:
-        name = str(item.get("schemeName", ""))
-        low = name.lower()
-        if all(has(low, t) for t in ALWAYS + must) and not any(has(low, x) for x in EXCLUDE + bad):
-            out.append((len(name), int(item["schemeCode"]), name))
-    return [(c, n) for _, c, n in sorted(out)][:3]  # shortest names first
+def refresh(universe=UNIVERSE, destination=SNAPSHOT):
+    schemes = read_universe(universe)
+    destination = Path(destination)
+    if destination.exists():
+        previous = set(pd.read_csv(destination, usecols=["amfi_code"])["amfi_code"])
+        if not previous.issubset(schemes["amfi_code"]):
+            raise ValueError("The approved universe would remove existing schemes")
 
-
-def fetch_history(code):
-    payload = get_json(f"{API}/{code}")
-    if not payload or not payload.get("data"):
-        return None
-    meta = payload.get("meta", {})
-    df = pd.DataFrame(payload["data"])
-    df["amfi_code"] = code
-    df["fund_house"] = meta.get("fund_house", "")
-    df["scheme_name"] = meta.get("scheme_name", "")
-    return df[["date", "nav", "amfi_code", "fund_house", "scheme_name"]]
-
-
-def valid(df):
-    d = pd.to_datetime(df["date"], format="%d-%m-%Y", errors="coerce").dropna()
-    return len(d) >= MIN_ROWS and d.max() >= datetime.now() - timedelta(days=MAX_STALE_DAYS)
+    as_of = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    frames = []
+    failures = []
+    with requests.Session() as session:
+        for expected in schemes.itertuples(index=False):
+            try:
+                payload = request_history(session, expected)
+                verify_identity(payload, expected)
+                frame = validate_history(pd.DataFrame(payload["data"]), expected, as_of)
+                frames.append(frame)
+                print(f"{expected.amfi_code}: {len(frame):,} observations through {frame.date.max()}", flush=True)
+            except (requests.RequestException, KeyError, TypeError, ValueError) as exc:
+                failures.append(f"{expected.amfi_code} ({type(exc).__name__})")
+                print(f"{expected.amfi_code}: rejected history", file=sys.stderr, flush=True)
+            time.sleep(0.2)
+    if failures:
+        raise ValueError("Required schemes failed validation: " + ", ".join(failures))
+    snapshot = pd.concat(frames, ignore_index=True)
+    write_csv(snapshot, destination)
+    print(f"Published {len(schemes)} verified codes and {len(snapshot):,} raw NAV observations.")
+    return snapshot
 
 
 def main():
-    RAW.mkdir(parents=True, exist_ok=True)
-    frames, catalog = [], []
-    for label, alternatives in TARGETS:
-        print(f"\n== {label}")
-        done = False
-        for query, must, bad in alternatives:
-            for code, name in candidates(query, must, bad):
-                print(f"  trying {code}: {name}")
-                df = fetch_history(code)
-                time.sleep(1)  # be polite to the free API
-                if df is not None and valid(df):
-                    d = pd.to_datetime(df["date"], format="%d-%m-%Y")
-                    print(f"  OK  {len(df)} rows, {d.min().date()} to {d.max().date()}")
-                    frames.append(df)
-                    catalog.append(dict(target=label, amfi_code=code, scheme_name=df["scheme_name"].iloc[0],
-                                        rows=len(df), first_date=d.min().date(), last_date=d.max().date()))
-                    done = True
-                    break
-            if done:
-                break
-        if not done:
-            print("  [skipped] no matching, active, long-history scheme found")
-    if not frames:
-        print("\n[ERROR] nothing fetched (no internet or API change).")
-        return
-    pd.concat(frames, ignore_index=True).to_csv(RAW / "real_funds_nav.csv", index=False)
-    pd.DataFrame(catalog).to_csv(RAW / "real_funds_catalog.csv", index=False)
-    print(f"\n[SUCCESS] {len(frames)} funds saved to data/raw/real_funds_nav.csv (audit trail: real_funds_catalog.csv)")
+    try:
+        refresh()
+    except (requests.RequestException, KeyError, TypeError, ValueError, OSError) as exc:
+        print(f"DEGRADED: complete NAV refresh failed. Previous snapshot retained. {exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

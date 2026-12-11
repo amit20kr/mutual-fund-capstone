@@ -30,14 +30,30 @@ CREATE TABLE IF NOT EXISTS dim_date (
 );
 
 -- Fact Tables
+CREATE TABLE IF NOT EXISTS real_scheme (
+    amfi_code INTEGER PRIMARY KEY,
+    scheme_name TEXT NOT NULL,
+    fund TEXT NOT NULL,
+    category TEXT NOT NULL,
+    isin_growth TEXT NOT NULL UNIQUE,
+    is_benchmark INTEGER NOT NULL CHECK (is_benchmark IN (0, 1)),
+    source_url TEXT NOT NULL,
+    retrieved_on TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_real_single_benchmark ON real_scheme(is_benchmark) WHERE is_benchmark = 1;
+
 CREATE TABLE IF NOT EXISTS fact_nav (
-    amfi_code INTEGER,
-    nav_date TEXT,
-    nav REAL,
+    amfi_code INTEGER NOT NULL,
+    nav_date TEXT NOT NULL,
+    nav REAL NOT NULL CHECK (nav > 0),
     daily_return REAL,
-    FOREIGN KEY (amfi_code) REFERENCES dim_fund(amfi_code),
+    source TEXT NOT NULL DEFAULT 'SIMULATED' CHECK (source IN ('REAL', 'SIMULATED')),
+    simulated_code INTEGER GENERATED ALWAYS AS (CASE WHEN source = 'SIMULATED' THEN amfi_code END) VIRTUAL
+        REFERENCES dim_fund(amfi_code),
+    real_code INTEGER GENERATED ALWAYS AS (CASE WHEN source = 'REAL' THEN amfi_code END) VIRTUAL
+        REFERENCES real_scheme(amfi_code),
     FOREIGN KEY (nav_date) REFERENCES dim_date(date_id),
-    UNIQUE(amfi_code, nav_date)
+    UNIQUE(amfi_code, nav_date, source)
 );
 
 CREATE TABLE IF NOT EXISTS fact_transactions (
@@ -89,6 +105,9 @@ CREATE TABLE IF NOT EXISTS fact_aum (
     aum_lakh_crore REAL,
     aum_crore REAL,
     num_schemes INTEGER,
+    source TEXT NOT NULL DEFAULT 'SANDBOX' CHECK (source IN ('AMFI', 'SANDBOX')),
+    source_url TEXT,
+    retrieved_on TEXT,
     FOREIGN KEY (aum_date) REFERENCES dim_date(date_id)
 );
 
@@ -114,9 +133,28 @@ CREATE TABLE IF NOT EXISTS fact_benchmark (
     FOREIGN KEY (benchmark_date) REFERENCES dim_date(date_id)
 );
 
+CREATE TABLE IF NOT EXISTS real_active_window (
+    amfi_code INTEGER NOT NULL REFERENCES real_scheme(amfi_code),
+    window_start TEXT NOT NULL REFERENCES dim_date(date_id),
+    window_end TEXT NOT NULL REFERENCES dim_date(date_id),
+    fund_cagr REAL NOT NULL,
+    benchmark_cagr REAL NOT NULL,
+    excess_cagr REAL NOT NULL,
+    PRIMARY KEY (amfi_code, window_end)
+);
+
+CREATE TABLE IF NOT EXISTS real_sip_window (
+    amfi_code INTEGER NOT NULL REFERENCES real_scheme(amfi_code),
+    window_end TEXT NOT NULL REFERENCES dim_date(date_id),
+    years INTEGER NOT NULL CHECK (years IN (3, 10)),
+    sip_xirr REAL NOT NULL,
+    PRIMARY KEY (amfi_code, window_end, years)
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_fact_nav_date ON fact_nav(nav_date);
 CREATE INDEX IF NOT EXISTS idx_fact_nav_amfi ON fact_nav(amfi_code);
+CREATE INDEX IF NOT EXISTS idx_fact_nav_source_code_date ON fact_nav(source, amfi_code, nav_date);
 CREATE INDEX IF NOT EXISTS idx_fact_trans_amfi ON fact_transactions(amfi_code);
 CREATE INDEX IF NOT EXISTS idx_fact_trans_date ON fact_transactions(tx_date);
 CREATE INDEX IF NOT EXISTS idx_fact_aum_date ON fact_aum(aum_date);

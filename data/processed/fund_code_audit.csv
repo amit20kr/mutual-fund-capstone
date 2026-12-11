@@ -1,7 +1,26 @@
-amfi_code,real_scheme_name,master_scheme_name,names_match
-118632,Nippon India Large Cap Fund - Direct Plan Growth Plan - Growth Option,Nippon India Large Cap Fund - Regular - Growth,True
-119092,HDFC Money Market Fund - Growth Option - Direct Plan,Axis Bluechip Fund - Regular - Growth,False
-119551,Aditya Birla Sun Life Banking & PSU Debt Fund  - DIRECT - IDCW,SBI Bluechip Fund - Regular Plan - Growth,False
-120503,Axis ELSS Tax Saver Fund - Direct Plan - Growth Option,ICICI Pru Bluechip Fund - Regular - Growth,False
-120841,quant Mid Cap Fund - Growth Option - Direct Plan,Kotak Bluechip Fund - Regular - Growth,False
-125497,SBI Small Cap Fund - Direct Plan - Growth,HDFC Top 100 Fund - Direct Plan - Growth,False
+amfi_code,legacy_provider_name,scheme_name,isin_growth,sandbox_name,used_in_real_snapshot,identity_rule
+118632,Nippon India Large Cap Fund - Direct Plan Growth Plan - Growth Option,Nippon India Large Cap Fund - Direct Plan - Growth Option,INF204K01XI3,Nippon India Large Cap Fund - Regular - Growth,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+118668,,Nippon India Growth Mid Cap Fund - Direct Plan - Growth Option,INF204K01E54,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+118741,,Nippon India Index Fund - Nifty 50 Plan - Direct Plan - Growth Option,INF204K01H36,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+118778,,Nippon India Small Cap Fund - Direct Plan - Growth Option,INF204K01K15,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+118955,,HDFC Flexi Cap Fund - Direct Plan - Growth Option,INF179K01UT0,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+118989,,HDFC Mid Cap Fund - Direct Plan - Growth Option,INF179K01XQ0,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119018,,HDFC Large Cap Fund - Direct Plan - Growth Option,INF179K01YV8,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119063,,HDFC Nifty 50 Index Fund - Direct Plan - Growth Option,INF179K01WM1,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119092,HDFC Money Market Fund - Growth Option - Direct Plan,,,Axis Bluechip Fund - Regular - Growth,False,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119551,Aditya Birla Sun Life Banking & PSU Debt Fund  - DIRECT - IDCW,,,SBI Bluechip Fund - Regular Plan - Growth,False,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119598,,SBI Large Cap Fund - Direct Plan - Growth,INF200K01QX4,SBI Small Cap Fund - Regular Plan - Growth,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119716,,SBI MIDCAP FUND - Direct Plan - Growth,INF200K01TP4,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119718,,SBI FLEXICAP FUND - Direct Plan - Growth,INF200K01UG1,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119775,,Kotak Mid Cap Fund - Direct Plan - Growth,INF174K01LT0,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+119827,,SBI NIFTY INDEX FUND - Direct Plan - Growth,INF200K01TE8,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+120166,,Kotak Flexi Cap Fund - Direct Plan - Growth,INF174K01LS2,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+120503,Axis ELSS Tax Saver Fund - Direct Plan - Growth Option,,,ICICI Pru Bluechip Fund - Regular - Growth,False,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+120586,,ICICI Prudential Large Cap Fund (erstwhile Bluechip Fund) - Direct Plan - Growth,INF109K016L0,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+120716,,UTI Nifty 50 Index Fund - Direct Plan - Growth,INF789F01XA0,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+120841,quant Mid Cap Fund - Growth Option - Direct Plan,,,Kotak Bluechip Fund - Regular - Growth,False,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+122639,,Parag Parikh Flexi Cap Fund - Direct Plan - Growth,INF879O01027,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+125354,,Axis Small Cap Fund - Direct Plan - Growth Option,INF846K01K35,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+125497,SBI Small Cap Fund - Direct Plan - Growth,SBI SMALL CAP FUND - Direct Plan - Growth,INF200K01T51,HDFC Top 100 Fund - Direct Plan - Growth,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+130503,,HDFC Small Cap Fund - Direct Plan - Growth Option,INF179KA1RW5,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.
+149373,,Axis Nifty 50 Index Fund - Direct Plan - Growth Option,INF846K013D2,,True,REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated.

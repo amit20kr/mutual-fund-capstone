@@ -91,3 +91,12 @@ Daily price history for major stock indices.
 * `benchmark_date` (TEXT, Foreign Key): References `dim_date`.
 * `index_name` (TEXT): Name of the index (e.g., NIFTY50, NIFTY100, CRISIL_LIQUID).
 * `close_value` (REAL): Closing value of the index.
+
+## REAL source boundary
+
+The ten statements in queries.sql map to active versus index (01, 02, 10), SIP timing (03, 04), and AMFI industry flows and concentration (05–09). Query 10 is a SIMULATED diagnostic using unverified input-reported performance fields.
+
+* fact_nav has a source of REAL or SIMULATED. Its key is scheme code, NAV date and source. Generated foreign-key fields constrain simulated identities to dim_fund and real identities to real_scheme.
+* real_scheme stores the verified growth ISIN, source URL, category, retrieval date and benchmark flag. The benchmark is UTI Nifty 50 Index Fund Direct Growth.
+* real_active_window stores matched three-year CAGRs for each active scheme and completed month-end. real_sip_window stores the XIRR at three or ten years per scheme and completed month-end. Both use the active cohort and proxy's shared calendar. Returns are decimal fractions.
+* fact_aum rows marked AMFI represent the official quarter-average fund-house AUM cross-section. Rows marked SANDBOX preserve the original input. Source and retrieval date accompany the AMFI records.

@@ -1,109 +1,42 @@
-# Mutual Fund Analytics Project: Guide
+# Mutual Fund Analytics Capstone
 
-An end-to-end mutual fund analytics project: Python ETL, star-schema SQLite database, SQL analysis, performance and risk metrics, Power BI and Streamlit dashboards, and a validation layer that checks the data against real sources.
+Analyze direct-growth fund returns and Indian mutual fund industry flows from a frozen, offline snapshot. Open **Findings** for the three business questions and **Data Trust** for the validation record. The **Sandbox** isolates the original method exercises and their simulated identities.
 
-> **Read this first: data provenance.** Fund-level NAVs, benchmark indices and investor transactions in the main database are **simulated**. Monthly SIP contribution amounts are reconciled against a versioned AMFI reference. A separate **Real Funds Lab** runs the same kinds of analytics on **real NAVs from mfapi.in**. Every claim in this project states which of the two it rests on. Evidence: `reports/Data_Realism_Report.md`.
+## Run offline
 
----
+Use Python 3.12. Install the requirements before going offline.
 
-## Quick links (no code needed)
-
-* **Final report** `reports/Final_Report.md`
-* **Data validation evidence:** `reports/Data_Realism_Report.md`
-
----
-
-## Deliverables map
-
-| ID | Deliverable | Where |
-| :--- | :--- | :--- |
-| D1 | ETL pipeline | `scripts/etl_pipeline.py`, `notebooks/01_data_ingestion.ipynb`, `notebooks/02_data_cleaning.ipynb` |
-| D2 | SQLite database (star schema) | `data/db/mf_analytics.db`, `sql/schema.sql`, `sql/data_dictionary.md`, `sql/queries.sql` |
-| D3 | EDA | `notebooks/03_eda_analysis.ipynb` |
-| D4 | Performance metrics | `scripts/compute_metrics.py`, `notebooks/04_performance_analytics.ipynb`, `fund_performance/fund_scorecard.csv` |
-| D5 | Interactive dashboard | `app.py` (Streamlit) |
-| D6 | Advanced analytics | `notebooks/05_advanced_analytics.ipynb`, `scripts/recommender.py`, `scripts/sip_continuity_v2.py` |
-| D7 | Report | `reports/Final_Report.md` |
-
-## Bonus challenges
-
-| ID | Bonus | Where |
-| :--- | :--- | :--- |
-| B1 | Scheduled pipeline | `scripts/schedule_etl.bat` (runs fetch, ETL, metrics, real-fund analytics, simulations, validation) |
-| B2 | Streamlit app | `app.py` |
-| B3 | Monte Carlo SIP projection | `scripts/advanced_simulations.py` -> `reports/adv_analytics/06_monte_carlo_nav_projection.png` (on **real** NAVs) |
-| B4 | Markowitz Efficient Frontier | `scripts/advanced_simulations.py` -> `reports/adv_analytics/07_markowitz_efficient_frontier.png` (on **real** NAVs) |
-| B5 | HTML email report | `scripts/email_report.py` (builds `reports/email_preview.html`; the send step is intentionally disabled) |
-
----
-
-## Project layers
-
-| Layer | What it does | Data it rests on |
-| :--- | :--- | :--- |
-| 1. Pipeline and warehouse | Clean 10 datasets, load a star schema, SQL analysis | Provided datasets (mostly simulated) |
-| 2. Scoring model | CAGR, Sharpe, Sortino, Alpha/Beta, VaR, weighted fund score | Simulated NAVs: **method demonstration only** |
-| 3. Validation | 11 automated realism checks, AMFI code audit | Real AMFI figures and real mfapi.in NAVs |
-| 4. Real Funds Lab | Scorecard, SIP XIRR, rolling returns, correlation, Markowitz, Monte Carlo | **Real NAVs** |
-
-## Data provenance
-
-| Data | Status |
-| :--- | :--- |
-| `04_monthly_sip_inflows` | REAL contribution amounts, 48/48 months match the frozen AMFI reference at ₹0 crore tolerance. Other fields remain unverified. |\n| `03_aum_by_fund_house` | Supplied input with unverified provenance. |
-| `05_category_inflows`, `06_industry_folio_count` | Not independently verified |
-| `02_nav_history`, `10_benchmark_indices`, `08_investor_transactions` | Simulated: ~0 correlation with real markets, no fat tails, NAV on market holidays |
-| `07_scheme_performance`, `09_portfolio_holdings` | Not independently verified |
-| `data/raw/live_fetched_*.csv` | Real NAVs from mfapi.in. Five of the six AMFI codes belong to different funds than first labelled; see `data/processed/fund_code_audit.csv` |
-| `data/raw/real_funds_nav.csv` (optional) | Real NAVs added by `scripts/fetch_real_funds.py`, including a Nifty 50 index fund used as a benchmark proxy |
-
----
-
-## How to run
-
-```
-pip install -r requirements.txt
-
-# Core pipeline
-python scripts/etl_pipeline.py            # clean data, rebuild the SQLite database
-python scripts/compute_metrics.py         # scorecard on the simulated NAVs
-
-# Validation and real-data layer
-python scripts/validate_data_realism.py   # -> reports/Data_Realism_Report.md
-python scripts/fetch_real_funds.py        # OPTIONAL, needs internet: more real funds + Nifty 50 proxy
-python scripts/real_fund_lab.py           # -> fund_performance/real_funds_scorecard.csv + data/processed/real_*.csv
-python scripts/advanced_simulations.py    # -> Monte Carlo and Efficient Frontier charts (real NAVs)
-python scripts/sip_continuity_v2.py       # SIP continuity diagnostic
-
-# App
-streamlit run app.py
+```powershell
+python -m pip install -r requirements.txt
+python -m streamlit run app.py --server.address 127.0.0.1
 ```
 
-## Scripts
+The committed database and scorecards are ready for the demo. To verify the inputs and rebuild them:
 
-| Script | Purpose |
-| :--- | :--- |
-| `etl_pipeline.py` | Stage 1 clean, Stage 2 load into SQLite from `schema.sql` |
-| `compute_metrics.py` | Metrics and fund score; reconciles against `fund_scorecard.csv` |
-| `recommender.py` | Top-5 funds by risk profile |
-| `live_nav_fetch.py` | Download full NAV history for 6 verified AMFI codes from mfapi.in into `data/raw/live_fetched_all_schemes.csv` |
-| `fetch_real_funds.py` | Find more funds by name search, verify, download; adds Nifty 50 benchmark proxy |
-| `real_fund_lab.py` | Analytics on real NAVs; back-adjusts NAV unit changes and logs them |
-| `advanced_simulations.py` | Markowitz frontier and Monte Carlo SIP projection on real NAVs |
-| `validate_data_realism.py` | Compares project data with AMFI figures and real NAVs |
-| `sip_continuity_v2.py` | Tests whether SIP data behaves monthly; recalibrated at-risk rule |
-| `email_report.py` | Builds an HTML top-5 email preview |
-| `schedule_etl.bat` | Full scheduled pipeline for Windows Task Scheduler |
+```powershell
+python scripts/etl_pipeline.py
+python scripts/compute_metrics.py
+python scripts/real_fund_lab.py
+python scripts/validate_data_realism.py
+```
 
-## Streamlit pages
+Optional online refresh: `python scripts/fetch_real_funds.py`. It verifies the entire scheme roster before publishing an updated NAV snapshot. Rebuild the warehouse and analytics after a successful refresh. The frozen roster lists each approved code, growth ISIN, category, source endpoint and benchmark flag.
 
-Overview, Fund Performance, SIP Analytics, Advanced, **Data Trust** (real vs simulated evidence), **Real Funds Lab** (real NAV analytics).
+## Evidence
 
-## Known limitations
+| Input | Provenance |
+| --- | --- |
+| Real NAV snapshot | 68,979 observations for 21 direct-growth schemes, retrieved on 11 December 2026. Four active funds in each of large, mid, small and flexi cap, plus four index funds and one designated Nifty 50 index-fund proxy. Source files and dates are under `data/raw` and `data/reference`. |
+| Monthly SIP contributions | 48/48 months match AMFI from January 2022 to December 2025 at a ₹0 crore tolerance. The reference filename records its vintage and every row records its source and retrieval date. |
+| Fund-house average AUM | AMFI October–December 2025, excluding domestic fund-of-funds assets. The published table lists 51 numeric fund-house AUM rows and one house without a reported value. |
+| Method sandbox | Original fund NAVs, benchmarks and investor transactions are simulated. Other supplied industry and holdings fields have unverified lineage and stay outside the findings. |
 
-* The simulated fund-level series cannot support market conclusions; Alpha, Beta, VaR and rankings from them are demonstrations of method.
-* The Real Funds Lab ships with 5 verified funds (4 equity, 1 money market). Beta and alpha need a benchmark; run `fetch_real_funds.py` to add one.
-* Markowitz uses a 5-year in-sample window with a 40% cap per fund; Monte Carlo assumes the 2021-2026 return pattern repeats.
-* The SIP transaction table is not monthly-regular (only 9% of gaps are 25-35 days), so churn and continuity numbers are method demos.
-* Legacy PDF, slides, Power BI and captured notebook outputs were retired. The Phase 0 Git commit preserves the original submission.
-* `email_report.py` does not send mail by default.
+The build never updates the AMFI reference in place. If AMFI revises the series, record a new dated reference, compare keyed differences and review any input corrections before selecting the new vintage. [AMFI SIP contributions](https://www.amfiindia.com/mutual-fund) · [AMFI fund-house AUM](https://portal.amfiindia.com/AUMReport_Rpt_Po.aspx?dtAUM=01-Oct-2025&qt=October+-+December+2025&rpt=fwise)
+
+## Study and deliverables
+
+- [Findings and limitations](reports/Final_Report.md) traces each result to its SQL and dashboard chart.
+- [Interview guide](docs/INTERVIEW_GUIDE.md) includes evidence-backed résumé bullets.
+- [Warehouse dictionary](sql/data_dictionary.md) documents the source boundaries.
+- `notebooks/` contains offline method examples. Notebooks 03–05 ship with cleared outputs. The historical PDF, PowerPoint, and Power BI files are preserved in the Phase 0 Git commit.
+- `reports/adv_analytics/` contains the optional Markowitz and simulation appendix. Rebuild it with `python scripts/advanced_simulations.py`.

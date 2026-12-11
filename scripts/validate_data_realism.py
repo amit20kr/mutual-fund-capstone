@@ -45,9 +45,9 @@ def add(check, result, ok, why):
 audit = (live.groupby("amfi_code")["scheme_name"].first().rename("real_scheme_name").reset_index()
          .merge(fm[["amfi_code", "scheme_name"]].rename(columns={"scheme_name": "master_scheme_name"}), on="amfi_code", how="left"))
 audit["names_match"] = audit.apply(lambda x: " ".join(str(x.master_scheme_name).lower().split()[:3]) == " ".join(x.real_scheme_name.lower().split()[:3]), axis=1)
-audit.to_csv(P / "fund_code_audit.csv", index=False)
-add("AMFI codes point to the named fund", f"{int(audit.names_match.sum())}/{len(audit)} verified codes match", audit.names_match.all(),
-    "Codes in 01_fund_master.csv were not taken from AMFI for most funds")
+add("SIMULATED — legacy code labels match the cached provider names",
+    f"{int(audit.names_match.sum())}/{len(audit)} approximate name matches", audit.names_match.all(),
+    "Historical collision diagnostic. The REAL warehouse uses a separate verified code and ISIN dimension.")
 
 # 2. Calendar
 real_eq = live[live.amfi_code == 118632].set_index("date")["nav"]
@@ -116,7 +116,8 @@ md += ["", "## Provenance verdict", "",
        "| 03 AUM by fund house, other SIP fields, 05 category flows and 06 folios | Supplied inputs with unverified lineage |",
        "| 02 NAV history (40 funds) | Synthetic |", "| 10 Benchmark indices | Synthetic |",
        "| 08 Investor transactions | Synthetic (5,000 simulated investors) |", "| 07 Scheme performance, 09 Holdings | Not independently verifiable |",
-       "| `live_fetched_*.csv` | Real (mfapi.in), but several codes belong to different funds than their labels |", ""]
+       "| `live_fetched_*.csv` | Historical provider extracts used for the sandbox diagnostic |",
+       "| `real_funds_nav.csv` | REAL — accepted only after matching the separate direct-growth scheme and ISIN roster |", ""]
 (BASE / "reports" / "Data_Realism_Report.md").write_text("\n".join(md), encoding="utf-8")
 print("\n".join(md))
 if not matches.all():

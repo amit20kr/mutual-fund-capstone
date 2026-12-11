@@ -6,6 +6,7 @@ import sqlite3
 import pandas as pd
 from pathlib import Path
 from sqlalchemy import create_engine
+from real_fund_lab import adjust_unit_changes, load_real_navs, window_tables
 
 # Configure logging
 logging.basicConfig(
@@ -187,9 +188,14 @@ def load_table(engine, csv_filename, table_name, date_cols=None):
 def run_db_load_stage():
     init_db()
     engine = create_engine(f"sqlite:///{DB_PATH}")
+    real_nav, _ = adjust_unit_changes(load_real_navs())
+    real_aum = pd.read_csv(BASE_DIR / "data/reference/amfi_aum_2025_q4.csv").rename(
+        columns={"quarter_end": "aum_date"}
+    )
     
     # dim_date: append into the schema-defined table (replace would drop its PRIMARY KEY and break FK references)
-    date_range = pd.date_range(start='2022-01-01', end='2026-06-30', freq='D')
+    date_range = pd.date_range(start=min("2022-01-01", real_nav.date.min().date().isoformat()),
+                              end=max("2026-06-30", real_nav.date.max().date().isoformat()), freq="D")
     dim_date = pd.DataFrame({
         'date_id': date_range.strftime('%Y-%m-%d'),
         'year': date_range.year,
@@ -215,7 +221,28 @@ def run_db_load_stage():
     for filename, table, dates in load_map:
         if not load_table(engine, filename, table, dates):
             failed.append(table)
+    add_real_tables(engine, real_nav, real_aum)
+    engine.dispose()
     return failed
+
+
+def add_real_tables(engine, nav, aum):
+    schemes = nav[["amfi_code", "scheme_name", "fund", "category", "isin_growth",
+                   "is_benchmark", "source_url", "retrieved_on"]].drop_duplicates("amfi_code")
+    nav = nav.sort_values(["amfi_code", "date"]).copy()
+    nav["daily_return"] = nav.groupby("amfi_code")["nav"].pct_change()
+    active, sip = window_tables(nav)
+    nav["nav_date"] = nav["date"].dt.strftime("%Y-%m-%d")
+    nav["source"] = "REAL"
+    aum["source"] = "AMFI"
+    with engine.begin() as connection:
+        schemes.to_sql("real_scheme", connection, if_exists="append", index=False)
+        nav[["amfi_code", "nav_date", "nav", "daily_return", "source"]].to_sql(
+            "fact_nav", connection, if_exists="append", index=False
+        )
+        aum.to_sql("fact_aum", connection, if_exists="append", index=False)
+        active.to_sql("real_active_window", connection, if_exists="append", index=False)
+        sip.to_sql("real_sip_window", connection, if_exists="append", index=False)
 
 # ---------------------------------------------------------
 # 3. PIPELINE ORCHESTRATOR

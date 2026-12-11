@@ -1,252 +1,167 @@
-"""
-real_fund_lab.py - Analytics on REAL mutual fund NAVs (mfapi.in).
-
-Why this exists: the fund-level NAV table in the main database is simulated (see
-reports/Data_Realism_Report.md). This module runs the same kind of analytics on real
-NAVs so every number it prints is defensible.
-
-Inputs  (auto-detected, any that exist are used):
-  data/raw/live_fetched_all_schemes.csv   - created by scripts/live_nav_fetch.py
-  data/raw/real_funds_nav.csv             - created by scripts/fetch_real_funds.py (optional, adds more funds + Nifty 50 benchmark proxy)
-
-Outputs:
-  fund_performance/real_funds_scorecard.csv
-  data/processed/real_sip_xirr.csv
-  data/processed/real_rolling_returns.csv
-  data/processed/real_correlation.csv
-  data/processed/real_calendar_year_returns.csv
-  data/processed/real_nav_adjustments.csv   (data-quality log: NAV unit changes that were back-adjusted)
-
-Run:  python scripts/real_fund_lab.py
-"""
-import re
-import warnings
-from pathlib import Path
+"""Offline analytics for the verified direct-growth NAV snapshot."""
 
 import numpy as np
 import pandas as pd
-from scipy import optimize, stats
+from scipy.optimize import brentq
 
-warnings.filterwarnings("ignore")
+from data_contracts import ROOT, annualized_return, write_csv
+from fetch_real_funds import SNAPSHOT, read_universe
 
-BASE = Path(__file__).resolve().parent.parent
-RAW, PROC, PF = BASE / "data" / "raw", BASE / "data" / "processed", BASE / "fund_performance"
-NAV_FILES = ["live_fetched_all_schemes.csv", "real_funds_nav.csv"]
-RF = 0.065          # annual risk-free rate (same assumption as the rest of the project)
-TD = 252            # trading days per year
-SIP_AMOUNT = 10_000  # rupees per month for the SIP simulation
+BASE = ROOT
+RAW, PROC, PF = BASE / "data/raw", BASE / "data/processed", BASE / "fund_performance"
+RF, TD, SIP_AMOUNT = 0.065, 252, 10_000
 
 
-# ------------------------------------------------------------------ loading
-def short_name(name: str) -> str:
-    """'Nippon India Large Cap Fund - Direct Plan Growth ...' -> 'Nippon India Large Cap Fund'"""
-    return re.split(r"\s+-\s+", str(name).strip())[0]
+def load_real_navs(path=SNAPSHOT):
+    data = pd.read_csv(path)
+    schemes = read_universe()
+    if set(data["amfi_code"]) != set(schemes["amfi_code"]):
+        raise ValueError("NAV snapshot does not cover the approved universe")
+    data["date"] = pd.to_datetime(data["date"], format="%Y-%m-%d")
+    data["nav"] = pd.to_numeric(data["nav"])
+    if (data["date"].isna().any() or data.duplicated(["amfi_code", "date"]).any()
+            or not np.isfinite(data["nav"]).all() or data["nav"].le(0).any()):
+        raise ValueError("NAV snapshot contains an invalid or duplicate observation")
+    retrieved = pd.to_datetime(data["retrieved_on"], format="%Y-%m-%d")
+    if retrieved.isna().any() or retrieved.nunique() != 1 or data["date"].gt(retrieved).any():
+        raise ValueError("NAV snapshot must have one valid retrieval date at or after its observations")
+    data = data.merge(schemes, on="amfi_code", validate="many_to_one")
+    data["fund"] = data["scheme_name"].str.replace(r"\s+-\s+Direct Plan\b.*$", "", case=False, regex=True)
+    return data.sort_values(["amfi_code", "date"]).reset_index(drop=True)
 
 
-def classify(name: str) -> str:
-    n = name.lower()
-    if "index" in n or "etf" in n:
-        return "Index"
-    if any(k in n for k in ("money market", "liquid", "overnight", "debt", "bond", "gilt",
-                            "banking & psu", "short duration", "ultra short", "corporate")):
-        return "Debt"
-    return "Equity"
+def adjust_unit_changes(data):
+    """Quarantine the prefix through an unexplained break; keep the intact latest segment."""
+    frames, issues = [], []
+    for code, group in data.groupby("amfi_code"):
+        group = group.sort_values("date")
+        ratio = group["nav"] / group["nav"].shift()
+        breaks = ratio[ratio.ge(5) | ratio.le(0.2)]
+        if not breaks.empty:
+            cutoff = group.loc[breaks.index[-1], "date"]
+            for index, size in breaks.items():
+                issues.append({"amfi_code": code, "break_date": group.loc[index, "date"].date(),
+                               "nav_ratio": size, "kept_from": cutoff.date(),
+                               "action": "Earlier observations quarantined"})
+            group = group.loc[group["date"].ge(cutoff)]
+        frames.append(group)
+    columns = ["amfi_code", "break_date", "nav_ratio", "kept_from", "action"]
+    return pd.concat(frames, ignore_index=True), pd.DataFrame(issues, columns=columns)
 
 
-def _parse_dates(col: pd.Series) -> pd.Series:
-    d = pd.to_datetime(col, format="%d-%m-%Y", errors="coerce")
-    if d.isna().mean() > 0.5:  # fall back to ISO dates
-        d = pd.to_datetime(col, errors="coerce")
-    return d
+def series_by_code(data):
+    return {code: group.set_index("date")["nav"] for code, group in data.groupby("amfi_code")}
 
 
-def load_real_navs() -> pd.DataFrame:
-    """Long table: date, nav, amfi_code, scheme_name, fund, category. Growth plans only."""
-    frames = [pd.read_csv(RAW / f, usecols=["date", "nav", "amfi_code", "scheme_name"])
-              for f in NAV_FILES if (RAW / f).exists()]
-    if not frames:
-        raise FileNotFoundError("No real NAV files in data/raw. Run scripts/live_nav_fetch.py first.")
-    df = pd.concat(frames, ignore_index=True)
-    df["date"] = _parse_dates(df["date"])
-    df["nav"] = pd.to_numeric(df["nav"], errors="coerce")
-    df = df.dropna(subset=["date", "nav"])
-    df = df[df["nav"] > 0].drop_duplicates(["amfi_code", "date"])
-    # IDCW / dividend plans: NAV falls when money is paid out, so NAV returns are wrong. Exclude.
-    df = df[~df["scheme_name"].str.upper().str.contains("IDCW|DIVIDEND|PAYOUT|BONUS", regex=True)]
-    df["fund"] = df["scheme_name"].map(short_name)
-    df["category"] = df["fund"].map(classify)
-    return df.sort_values(["amfi_code", "date"]).reset_index(drop=True)
+def find_benchmark_proxy(data):
+    return int(data.loc[data["is_benchmark"].eq(1), "amfi_code"].iloc[0])
 
 
-def adjust_unit_changes(df: pd.DataFrame):
-    """Back-adjust NAV breaks caused by face-value / unit changes (not real returns).
-
-    A one-day NAV move of 5x or more (or -80% or worse) cannot be a market return for these
-    funds. The ratio is rounded to the nearest power of 10 and earlier NAVs are rescaled so the
-    series is continuous. Returns (adjusted_df, log_df); every adjustment is logged.
-    """
-    log, out = [], []
-    for code, g in df.groupby("amfi_code"):
-        g = g.sort_values("date").copy()
-        ratio = g["nav"] / g["nav"].shift(1)
-        for i in np.where((ratio >= 5) | (ratio <= 0.2))[0]:
-            factor = 10 ** round(np.log10(ratio.iloc[i]))
-            if factor == 1:
-                continue
-            g.loc[g.index[:i], "nav"] *= factor
-            log.append(dict(amfi_code=code, fund=g["fund"].iloc[0], date=g["date"].iloc[i].date(),
-                            nav_before=round(g["nav"].iloc[i - 1] / factor, 4), nav_after=round(g["nav"].iloc[i], 4),
-                            factor_applied_to_earlier_navs=factor))
-        out.append(g)
-    return pd.concat(out).reset_index(drop=True), pd.DataFrame(log)
-
-
-def series_by_code(df: pd.DataFrame) -> dict:
-    return {c: g.set_index("date")["nav"] for c, g in df.groupby("amfi_code")}
-
-
-# ------------------------------------------------------------------ metrics
-def _start_for(s: pd.Series, years):
-    """Index label of the NAV on/before (end - years). None if history is too short."""
-    if years is None:
-        return s.index[0]
-    t = s.index[-1] - pd.DateOffset(years=years)
-    if t < s.index[0]:
-        return None
-    return s.index[s.index.searchsorted(t, side="right") - 1]
-
-
-def cagr(s: pd.Series, years=None) -> float:
-    start = _start_for(s, years)
-    if start is None:
-        return np.nan
-    days = (s.index[-1] - start).days
-    return (s.iloc[-1] / s.loc[start]) ** (365.25 / days) - 1 if days > 0 else np.nan
-
-
-def risk_metrics(r: pd.Series) -> dict:
-    rf_d = RF / TD
-    vol = r.std() * np.sqrt(TD)
-    downside = np.sqrt((np.minimum(r - rf_d, 0) ** 2).mean()) * np.sqrt(TD)
-    ex = (r.mean() - rf_d) * TD
-    var95 = np.percentile(r, 5)
-    return dict(ann_vol=vol, sharpe=ex / vol if vol else np.nan,
-                sortino=ex / downside if downside else np.nan,
-                var95_daily=var95, cvar95_daily=r[r <= var95].mean(),
-                skew=stats.skew(r), ex_kurtosis=stats.kurtosis(r))
-
-
-def max_drawdown(s: pd.Series) -> float:
-    return (s / s.cummax() - 1).min()
-
-
-def rolling_cagr(s: pd.Series, years: int) -> pd.Series:
-    idx = s.index
-    start_t = idx - pd.DateOffset(years=years)
-    valid = start_t >= idx[0]
-    pos = np.clip(idx.searchsorted(start_t, side="right") - 1, 0, None)
-    days = (idx.values - idx.values[pos]).astype("timedelta64[D]").astype(float)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        out = (s.values / s.values[pos]) ** (365.25 / days) - 1
-    return pd.Series(np.where(valid & (days > 0), out, np.nan), index=idx).dropna()
-
-
-def xirr(cashflows) -> float:
-    t0 = cashflows[0][0]
-    f = lambda r: sum(a / (1 + r) ** ((d - t0).days / 365.0) for d, a in cashflows)
+def xirr(dates, flows):
+    elapsed = (dates - dates[0]).days.to_numpy() / 365
     try:
-        return optimize.brentq(f, -0.99, 10)
+        return brentq(lambda r: np.dot(flows, np.power(1 + r, -elapsed)), -0.99, 10)
     except ValueError:
         return np.nan
 
 
-def sip_xirr(s: pd.Series, years: int, amount: float = SIP_AMOUNT) -> dict:
-    """Monthly SIP on the first NAV on/after the same calendar day each month."""
-    end = s.index[-1]
-    start = end - pd.DateOffset(years=years)
-    if start < s.index[0]:
-        return {}
-    flows, units = [], 0.0
-    for k in range(12 * years):
-        d = start + pd.DateOffset(months=k)
-        i = s.index.searchsorted(d, side="left")
-        if i >= len(s):
-            break
-        units += amount / s.iloc[i]
-        flows.append((s.index[i], -amount))
-    value = units * s.iloc[-1]
-    flows.append((end, value))
-    invested = amount * (len(flows) - 1)
-    return dict(window_years=years, invested=invested, value=value,
-                abs_gain_pct=value / invested - 1, sip_xirr=xirr(flows), lumpsum_cagr=cagr(s, years))
+def sip_xirr(series, years):
+    end = series.index[-1]
+    nominal_start = end - pd.DateOffset(years=years)
+    if nominal_start < series.index[0]:
+        return np.nan
+    first = pd.DatetimeIndex([nominal_start + pd.DateOffset(months=i) for i in range(years * 12)])
+    payment_dates = series.index[series.index.searchsorted(first, side="left")]
+    if not payment_dates.is_unique or payment_dates[-1] >= end:
+        return np.nan
+    terminal = (SIP_AMOUNT / series.loc[payment_dates]).sum() * series.iloc[-1]
+    amounts = np.r_[np.full(len(payment_dates), -SIP_AMOUNT), terminal]
+    return xirr(payment_dates.append(pd.DatetimeIndex([end])), amounts)
 
 
-def benchmark_stats(r: pd.Series, b: pd.Series) -> dict:
-    j = pd.concat([r, b], axis=1, keys=["f", "b"]).dropna()
-    if len(j) < 250:
-        return {}
-    rf_d = RF / TD
-    beta = np.cov(j.f, j.b)[0, 1] / j.b.var()
-    alpha = ((j.f - rf_d).mean() - beta * (j.b - rf_d).mean()) * TD
-    return dict(beta=beta, alpha_ann=alpha, corr_vs_benchmark=j.corr().iloc[0, 1],
-                tracking_error=(j.f - j.b).std() * np.sqrt(TD))
+def window_tables(data):
+    """Use one shared calendar for the 16 active funds and the benchmark."""
+    eligible = data.loc[data["category"].ne("Index") | data["is_benchmark"].eq(1)]
+    prices = eligible.pivot(index="date", columns="amfi_code", values="nav").dropna()
+    if prices.empty:
+        raise ValueError("No common NAV dates across the research cohort")
+    benchmark = find_benchmark_proxy(eligible)
+    # Use completed months only, avoiding a shorter final month in the distribution.
+    complete = prices.loc[prices.index.to_period("M") < prices.index[-1].to_period("M")]
+    ends = complete.groupby(complete.index.to_period("M")).tail(1).index
+    active_rows, sip_rows = [], []
+    for end in ends:
+        history = prices.loc[:end]
+        cutoff = end - pd.DateOffset(years=3)
+        if cutoff >= history.index[0]:
+            start = history.index[history.index.searchsorted(cutoff, side="right") - 1]
+            if (cutoff - start).days <= 7:
+                cagr = (history.loc[end] / history.loc[start]) ** (365.25 / (end - start).days) - 1
+                for code, value in cagr.drop(index=benchmark).items():
+                    active_rows.append((code, start.date(), end.date(), value, cagr[benchmark], value - cagr[benchmark]))
+        for years in (3, 10):
+            if end - pd.DateOffset(years=years) < history.index[0]:
+                continue
+            for code in history:
+                value = sip_xirr(history[code], years)
+                if np.isfinite(value):
+                    sip_rows.append((code, end.date(), years, value))
+    active = pd.DataFrame(active_rows, columns=[
+        "amfi_code", "window_start", "window_end", "fund_cagr", "benchmark_cagr", "excess_cagr",
+    ])
+    sip = pd.DataFrame(sip_rows, columns=["amfi_code", "window_end", "years", "sip_xirr"])
+    return active, sip
 
 
-def find_benchmark_proxy(df: pd.DataFrame):
-    """A plain Nifty 50 index fund (direct, growth) is used as the market proxy when available."""
-    nm = df.groupby("amfi_code")["scheme_name"].first().str.lower()
-    bad = r"next|mid|small|equal|momentum|value|quality|alpha|vol|arbitrage|100|500|junior"
-    hit = nm[nm.str.contains(r"nifty\s*50") & nm.str.contains("index") & ~nm.str.contains(bad)]
-    return None if hit.empty else hit.index[0]
+def scorecard(data):
+    series = series_by_code(data)
+    proxy = find_benchmark_proxy(data)
+    common_end = min(history.index[-1] for history in series.values())
+    rows = []
+    for code, history in series.items():
+        shared = pd.concat([history, series[proxy]], axis=1, keys=["fund", "proxy"]).dropna().loc[:common_end]
+        if len(shared) < 2:
+            continue
+        returns = shared.pct_change().dropna()
+        daily = returns["fund"]
+        volatility = daily.std() * np.sqrt(TD)
+        beta = daily.cov(returns["proxy"]) / returns["proxy"].var() if code != proxy and returns["proxy"].var() else np.nan
+        alpha = ((daily.mean() - RF / TD) - beta * (returns["proxy"].mean() - RF / TD)) * TD
+        s = shared["fund"]
+        rows.append({
+            "amfi_code": code, "history_start": s.index[0].date(), "last_date": s.index[-1].date(),
+            "nav_rows_on_shared_dates": len(s),
+            **{f"cagr_{years}y": annualized_return(s, years) for years in (1, 3, 5, 10)},
+            "sharpe": (daily.mean() * TD - RF) / volatility if volatility > 0 else np.nan,
+            "ann_vol": volatility, "max_drawdown": (s / s.cummax() - 1).min(),
+            "beta_vs_proxy": beta, "alpha_ann_vs_proxy": alpha,
+        })
+    meta = data[["amfi_code", "fund", "category", "is_benchmark"]].drop_duplicates()
+    return meta.merge(pd.DataFrame(rows), on="amfi_code", validate="one_to_one").sort_values(["category", "amfi_code"])
 
 
-# ------------------------------------------------------------------ main
+def write_code_audit(data):
+    """Record synthetic collisions without importing the sandbox identities into REAL tables."""
+    sandbox = pd.read_csv(PROC / "01_fund_master.csv", usecols=["amfi_code", "scheme_name"])
+    legacy = pd.read_csv(RAW / "live_fetched_all_schemes.csv", usecols=["amfi_code", "scheme_name"])
+    legacy = legacy.drop_duplicates("amfi_code").rename(columns={"scheme_name": "legacy_provider_name"})
+    real = data[["amfi_code", "scheme_name", "isin_growth"]].drop_duplicates()
+    audit = legacy.merge(real, on="amfi_code", how="outer", validate="one_to_one")
+    audit = audit.merge(sandbox.rename(columns={"scheme_name": "sandbox_name"}), on="amfi_code",
+                        how="left", validate="one_to_one")
+    audit["used_in_real_snapshot"] = audit["scheme_name"].notna()
+    audit["identity_rule"] = "REAL uses verified provider code and growth ISIN. Sandbox labels stay isolated."
+    write_csv(audit.sort_values("amfi_code"), PROC / "fund_code_audit.csv")
+
+
 def main():
-    df, adj = adjust_unit_changes(load_real_navs())
-    adj.to_csv(PROC / "real_nav_adjustments.csv", index=False)
-    if len(adj):
-        print("Data-quality: unit/face-value breaks back-adjusted:\n", adj.to_string(index=False))
-    S = series_by_code(df)
-    meta = df.groupby("amfi_code")[["fund", "category", "scheme_name"]].first()
-    bench_code = find_benchmark_proxy(df)
-    bench_r = S[bench_code].pct_change().dropna() if bench_code else None
-
-    score, sips, roll, years_tbl = [], [], [], {}
-    rets = {}
-    for code, s in S.items():
-        r = s.pct_change().dropna()
-        rets[meta.loc[code, "fund"]] = r
-        row = dict(amfi_code=code, fund=meta.loc[code, "fund"], category=meta.loc[code, "category"],
-                   history_start=s.index[0].date(), last_date=s.index[-1].date(), nav_rows=len(s),
-                   cagr_1y=cagr(s, 1), cagr_3y=cagr(s, 3), cagr_5y=cagr(s, 5), cagr_10y=cagr(s, 10),
-                   cagr_since_start=cagr(s), max_drawdown=max_drawdown(s), **risk_metrics(r))
-        if bench_r is not None and code != bench_code:
-            row.update(benchmark_stats(r, bench_r))
-        row["benchmark_proxy"] = meta.loc[bench_code, "fund"] if bench_code and code != bench_code else ""
-        score.append(row)
-        for y in (3, 5, 10):
-            d = sip_xirr(s, y)
-            if d:
-                sips.append(dict(fund=meta.loc[code, "fund"], **d))
-        r3 = rolling_cagr(s, 3)
-        if len(r3):
-            roll.append(dict(fund=meta.loc[code, "fund"], windows=len(r3), rolling_3y_min=r3.min(),
-                             rolling_3y_median=r3.median(), rolling_3y_max=r3.max(),
-                             pct_windows_below_rf=(r3 < RF).mean(), pct_windows_negative=(r3 < 0).mean()))
-        years_tbl[meta.loc[code, "fund"]] = s.groupby(s.index.year).last().pct_change().dropna()
-
-    sc = pd.DataFrame(score)
-    sc = sc.sort_values(["category", "cagr_3y"], ascending=[True, False])
-    sc.round(4).to_csv(PF / "real_funds_scorecard.csv", index=False)
-    pd.DataFrame(sips).round(4).to_csv(PROC / "real_sip_xirr.csv", index=False)
-    pd.DataFrame(roll).round(4).to_csv(PROC / "real_rolling_returns.csv", index=False)
-    pd.DataFrame(rets).dropna().corr().round(3).to_csv(PROC / "real_correlation.csv")
-    pd.DataFrame(years_tbl).round(4).rename_axis("year").to_csv(PROC / "real_calendar_year_returns.csv")
-
-    pd.set_option("display.width", 220, "display.max_columns", 30)
-    print(f"Real funds analysed: {len(S)} | benchmark proxy: {meta.loc[bench_code, 'fund'] if bench_code else 'none (run fetch_real_funds.py)'}")
-    print(sc[["fund", "category", "history_start", "cagr_3y", "cagr_5y", "ann_vol", "sharpe", "max_drawdown"]].round(3).to_string(index=False))
-    return sc
+    data, breaks = adjust_unit_changes(load_real_navs())
+    results = scorecard(data)
+    write_csv(results.round(6), PF / "real_funds_scorecard.csv")
+    write_csv(breaks, PROC / "real_nav_adjustments.csv")
+    write_code_audit(data)
+    print(f"{len(results)} real direct-growth schemes, {len(data):,} usable NAVs, {len(breaks)} quarantined breaks.")
+    return results
 
 
 if __name__ == "__main__":

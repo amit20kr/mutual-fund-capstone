@@ -1,74 +1,72 @@
--- 1. Top 5 fund houses by AUM (latest quarter)
-SELECT fund_house, sum(aum_crore) as total_aum
-FROM fact_aum
-WHERE aum_date = (SELECT max(aum_date) FROM fact_aum)
-GROUP BY fund_house
-ORDER BY total_aum DESC
-LIMIT 5;
+-- 01. Q1: REAL rolling 3Y active returns versus the Nifty 50 direct-growth proxy by style
+SELECT s.category, COUNT(DISTINCT w.amfi_code) AS funds, COUNT(*) AS fund_windows,
+       MIN(w.window_end) AS first_end, MAX(w.window_end) AS last_end,
+       AVG(w.fund_cagr) AS mean_fund_cagr, AVG(w.benchmark_cagr) AS mean_proxy_cagr,
+       AVG(w.excess_cagr) AS mean_excess_cagr, AVG(w.excess_cagr > 0) AS share_ahead
+FROM real_active_window w JOIN real_scheme s USING (amfi_code)
+GROUP BY s.category ORDER BY s.category;
 
--- 2. Average monthly NAV per fund (2024)
-SELECT amfi_code, strftime('%m', nav_date) as month, AVG(nav) as avg_nav
-FROM fact_nav
-WHERE strftime('%Y', nav_date) = '2024'
-GROUP BY amfi_code, month
-ORDER BY amfi_code, month;
+-- 02. Q1: REAL matched rolling 3Y excess returns by fund
+SELECT s.fund, s.category, COUNT(*) AS windows, AVG(w.excess_cagr) AS mean_excess_cagr,
+       AVG(w.excess_cagr > 0) AS share_ahead
+FROM real_active_window w JOIN real_scheme s USING (amfi_code)
+GROUP BY w.amfi_code, s.fund, s.category ORDER BY s.category, s.fund;
 
--- 3. SIP inflow year-on-year growth (using fact_sip_industry)
-WITH yearly_sip AS (
-    SELECT substr(month, 1, 4) as year, sum(sip_inflow_crore) as total_sip
-    FROM fact_sip_industry
-    GROUP BY year
+-- 03. Q2: REAL rolling monthly-end SIP XIRR observations
+SELECT s.fund, s.category, s.is_benchmark, w.window_end, w.years, w.sip_xirr
+FROM real_sip_window w JOIN real_scheme s USING (amfi_code)
+ORDER BY w.years, w.window_end, s.amfi_code;
+
+-- 04. Q2: REAL supporting sample sizes and ranges by horizon and category
+SELECT w.years, s.category, COUNT(DISTINCT w.amfi_code) AS funds, COUNT(*) AS fund_windows,
+       MIN(w.window_end) AS first_end, MAX(w.window_end) AS last_end,
+       MIN(w.sip_xirr) AS min_xirr, AVG(w.sip_xirr) AS mean_xirr, MAX(w.sip_xirr) AS max_xirr
+FROM real_sip_window w JOIN real_scheme s USING (amfi_code)
+GROUP BY w.years, s.category ORDER BY w.years, s.category;
+
+-- 05. Q3: REAL monthly AMFI contributions and same-month prior-year change
+SELECT m.month, m.sip_inflow_crore,
+       100.0 * (m.sip_inflow_crore / p.sip_inflow_crore - 1) AS yoy_growth_pct
+FROM fact_sip_industry m
+LEFT JOIN fact_sip_industry p ON p.month = strftime('%Y-%m', m.month || '-01', '-1 year')
+ORDER BY m.month;
+
+-- 06. Q3: REAL calendar-year contributions and growth for complete years
+WITH annual AS (
+    SELECT substr(month, 1, 4) AS year, SUM(sip_inflow_crore) AS contribution_crore
+    FROM fact_sip_industry GROUP BY substr(month, 1, 4) HAVING COUNT(*) = 12
 )
-SELECT year, total_sip, 
-       (total_sip - lag(total_sip) OVER (ORDER BY year)) / lag(total_sip) OVER (ORDER BY year) * 100 as yoy_growth_pct
-FROM yearly_sip;
+SELECT year, contribution_crore,
+       100.0 * (contribution_crore / LAG(contribution_crore) OVER (ORDER BY year) - 1) AS yoy_growth_pct
+FROM annual ORDER BY year;
 
--- 4. Total SIP amount by city_tier (using fact_transactions)
-SELECT city_tier, sum(amount) as total_amount
-FROM fact_transactions
-WHERE transaction_type = 'Sip'
-GROUP BY city_tier;
-
--- 5. Funds with expense_ratio < 1%
-SELECT amfi_code, scheme_name, expense_ratio_pct
-FROM dim_fund
-WHERE expense_ratio_pct < 1.0
-ORDER BY expense_ratio_pct ASC;
-
--- 6. Best funds by 3-year return per category
-SELECT category, amfi_code, return_3yr_pct
-FROM (
-    SELECT f.category, p.amfi_code, p.return_3yr_pct,
-           RANK() OVER(PARTITION BY f.category ORDER BY p.return_3yr_pct DESC) as rank
-    FROM fact_performance p
-    JOIN dim_fund f ON p.amfi_code = f.amfi_code
+-- 07. Q3: REAL average monthly share of its calendar year, reducing the level trend
+WITH annual AS (
+    SELECT substr(month, 1, 4) AS year, SUM(sip_inflow_crore) AS total
+    FROM fact_sip_industry GROUP BY substr(month, 1, 4) HAVING COUNT(*) = 12
 )
-WHERE rank = 1;
+SELECT substr(m.month, 6, 2) AS calendar_month, COUNT(*) AS years,
+       AVG(100.0 * m.sip_inflow_crore / a.total) AS average_share_pct
+FROM fact_sip_industry m JOIN annual a ON substr(m.month, 1, 4) = a.year
+GROUP BY substr(m.month, 6, 2) ORDER BY calendar_month;
 
--- 7. T30 vs B30 SIP behaviour comparison
-SELECT city_tier, COUNT(tx_id) as total_sips, AVG(amount) as avg_sip_amount
-FROM fact_transactions
-WHERE transaction_type = 'Sip'
-GROUP BY city_tier;
+-- 08. Q3: REAL top five source-matched fund houses by quarter-average AUM
+SELECT fund_house, aum_crore, aum_date
+FROM fact_aum WHERE source = 'AMFI' AND aum_date = (SELECT MAX(aum_date) FROM fact_aum WHERE source = 'AMFI')
+ORDER BY aum_crore DESC LIMIT 5;
 
--- 8. Top 5 most volatile funds (using standard deviation of daily returns)
--- Note: SQLite doesn't have a built-in STDEV function, so we simulate variance
-SELECT amfi_code, 
-       AVG(daily_return * daily_return) - (AVG(daily_return) * AVG(daily_return)) as variance
-FROM fact_nav
-GROUP BY amfi_code
-ORDER BY variance DESC
-LIMIT 5;
+-- 09. Q3: REAL top-five share and HHI using the full sourced cross-section
+WITH ranked AS (
+    SELECT aum_crore, ROW_NUMBER() OVER (ORDER BY aum_crore DESC, fund_house) AS rank
+    FROM fact_aum
+    WHERE source = 'AMFI' AND aum_date = (SELECT MAX(aum_date) FROM fact_aum WHERE source = 'AMFI')
+)
+SELECT COUNT(*) AS fund_houses, SUM(aum_crore) AS sourced_total_crore,
+       100.0 * SUM(CASE WHEN rank <= 5 THEN aum_crore ELSE 0 END) / SUM(aum_crore) AS top_5_share_pct,
+       10000.0 * SUM(aum_crore * aum_crore) / (SUM(aum_crore) * SUM(aum_crore)) AS hhi
+FROM ranked;
 
--- 9. Number of active SIP accounts vs inflows (Correlation proxy)
-SELECT month, sip_inflow_crore, active_sip_accounts_crore
-FROM fact_sip_industry
-ORDER BY month DESC
-LIMIT 12;
-
--- 10. Positive input-reported performance alpha (unverified methodology)
+-- 10. Q1 sandbox control: SIMULATED source-reported alpha with unverified units and method
 SELECT f.scheme_name, p.alpha AS input_reported_alpha, p.beta AS input_reported_beta
-FROM fact_performance p
-JOIN dim_fund f ON p.amfi_code = f.amfi_code
-WHERE p.alpha > 0
-ORDER BY p.alpha DESC;
+FROM fact_performance p JOIN dim_fund f ON p.amfi_code = f.amfi_code
+WHERE p.alpha > 0 ORDER BY p.alpha DESC;

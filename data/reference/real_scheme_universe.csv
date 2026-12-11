@@ -1,0 +1,22 @@
+amfi_code,scheme_name,isin_growth,category,is_benchmark,source_url
+118632,Nippon India Large Cap Fund - Direct Plan - Growth Option,INF204K01XI3,Large cap,0,https://api.mfapi.in/mf/118632
+119018,HDFC Large Cap Fund - Direct Plan - Growth Option,INF179K01YV8,Large cap,0,https://api.mfapi.in/mf/119018
+119598,SBI Large Cap Fund - Direct Plan - Growth,INF200K01QX4,Large cap,0,https://api.mfapi.in/mf/119598
+120586,ICICI Prudential Large Cap Fund (erstwhile Bluechip Fund) - Direct Plan - Growth,INF109K016L0,Large cap,0,https://api.mfapi.in/mf/120586
+118668,Nippon India Growth Mid Cap Fund - Direct Plan - Growth Option,INF204K01E54,Mid cap,0,https://api.mfapi.in/mf/118668
+118989,HDFC Mid Cap Fund - Direct Plan - Growth Option,INF179K01XQ0,Mid cap,0,https://api.mfapi.in/mf/118989
+119775,Kotak Mid Cap Fund - Direct Plan - Growth,INF174K01LT0,Mid cap,0,https://api.mfapi.in/mf/119775
+119716,SBI MIDCAP FUND - Direct Plan - Growth,INF200K01TP4,Mid cap,0,https://api.mfapi.in/mf/119716
+118778,Nippon India Small Cap Fund - Direct Plan - Growth Option,INF204K01K15,Small cap,0,https://api.mfapi.in/mf/118778
+125354,Axis Small Cap Fund - Direct Plan - Growth Option,INF846K01K35,Small cap,0,https://api.mfapi.in/mf/125354
+125497,SBI SMALL CAP FUND - Direct Plan - Growth,INF200K01T51,Small cap,0,https://api.mfapi.in/mf/125497
+130503,HDFC Small Cap Fund - Direct Plan - Growth Option,INF179KA1RW5,Small cap,0,https://api.mfapi.in/mf/130503
+118955,HDFC Flexi Cap Fund - Direct Plan - Growth Option,INF179K01UT0,Flexi cap,0,https://api.mfapi.in/mf/118955
+119718,SBI FLEXICAP FUND - Direct Plan - Growth,INF200K01UG1,Flexi cap,0,https://api.mfapi.in/mf/119718
+120166,Kotak Flexi Cap Fund - Direct Plan - Growth,INF174K01LS2,Flexi cap,0,https://api.mfapi.in/mf/120166
+122639,Parag Parikh Flexi Cap Fund - Direct Plan - Growth,INF879O01027,Flexi cap,0,https://api.mfapi.in/mf/122639
+118741,Nippon India Index Fund - Nifty 50 Plan - Direct Plan - Growth Option,INF204K01H36,Index,0,https://api.mfapi.in/mf/118741
+119063,HDFC Nifty 50 Index Fund - Direct Plan - Growth Option,INF179K01WM1,Index,0,https://api.mfapi.in/mf/119063
+119827,SBI NIFTY INDEX FUND - Direct Plan - Growth,INF200K01TE8,Index,0,https://api.mfapi.in/mf/119827
+149373,Axis Nifty 50 Index Fund - Direct Plan - Growth Option,INF846K013D2,Index,0,https://api.mfapi.in/mf/149373
+120716,UTI Nifty 50 Index Fund - Direct Plan - Growth,INF789F01XA0,Index,1,https://api.mfapi.in/mf/120716

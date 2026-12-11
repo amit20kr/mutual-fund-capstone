@@ -48,9 +48,10 @@ def get_returns():
     df, _ = adjust_unit_changes(load_real_navs())
     S = series_by_code(df)
     meta = df.groupby("amfi_code")[["fund", "category"]].first()
-    R = pd.DataFrame({meta.loc[c, "fund"]: s.pct_change() for c, s in S.items()}).dropna()
+    prices = pd.DataFrame(S).dropna()
+    R = prices.pct_change().dropna()
     R = R.loc[R.index[-1] - pd.DateOffset(years=YEARS):]
-    cats = {meta.loc[c, "fund"]: meta.loc[c, "category"] for c in S}
+    cats = {c: "Equity" for c in S}
     return R, cats
 
 
@@ -58,12 +59,17 @@ def get_returns():
 def frontier(R: pd.DataFrame):
     mu, cov = R.mean().values * TD, R.cov().values * TD
     n = len(mu)
+    if n * MAX_W < 1 or len(R) < BLOCK:
+        raise ValueError("The appendix needs enough eligible assets and shared history")
     perf = lambda w: (float(w @ mu), float(np.sqrt(w @ cov @ w)))
     bounds, w0 = [(0, MAX_W)] * n, np.ones(n) / n
     full = {"type": "eq", "fun": lambda w: w.sum() - 1}
 
     def solve(obj, extra=()):
-        return minimize(obj, w0, method="SLSQP", bounds=bounds, constraints=[full, *extra]).x
+        result = minimize(obj, w0, method="SLSQP", bounds=bounds, constraints=[full, *extra])
+        if not result.success or not np.isclose(result.x.sum(), 1) or not np.isfinite(result.fun):
+            raise ValueError(f"No feasible appendix allocation was found: {result.message}")
+        return result.x
 
     w_min = solve(lambda w: w @ cov @ w)
     w_max = solve(lambda w: -(perf(w)[0] - RF) / perf(w)[1])
@@ -104,15 +110,14 @@ def plot_frontier(R, F, w60, cats):
     for i, name in enumerate(R.columns):
         v, r = np.sqrt(F["cov"][i, i]) * 100, F["mu"][i] * 100
         ax.scatter(v, r, marker="o", s=70, color="white", edgecolor="black", zorder=5)
-        ax.annotate(name.replace(" Fund", ""), (v, r), textcoords="offset points", xytext=(6, 5), fontsize=8)
-    for w, lab, m, col in [(F["w_max"], "Max Sharpe", "*", "gold"), (F["w_min"], "Min volatility", "D", "cyan"),
-                           (w60.values, "60/40 equity/debt reference", "P", "magenta")]:
+        ax.annotate(str(name), (v, r), textcoords="offset points", xytext=(6, 5), fontsize=8)
+    for w, lab, m, col in [(F["w_max"], "Max Sharpe", "*", "gold"), (F["w_min"], "Min volatility", "D", "cyan")]:
         r, v = F["perf"](w)
         ax.scatter(v * 100, r * 100, marker=m, s=220, color=col, edgecolor="black", zorder=6, label=lab)
     ax.set_xlim(-0.5, max(F["rand"][:, 1].max(), np.sqrt(np.diag(F["cov"])).max()) * 100 + 4)
     ax.set_xlabel("Annualised volatility (%)")
     ax.set_ylabel("Annualised mean return (%)")
-    ax.set_title(f"Markowitz efficient frontier on REAL fund NAVs (last {YEARS} years, mfapi.in)")
+    ax.set_title(f"REAL NAV inputs — in-sample Markowitz frontier (up to {YEARS} years)")
     ax.legend(loc="lower right", fontsize=8)
     ax.grid(alpha=0.25)
     fig.tight_layout()
@@ -153,7 +158,7 @@ def plot_mc(results, invested, benchmark_corpus):
         ax.grid(alpha=0.25)
     axes[0].set_ylabel("Corpus (Rs lakh)")
     axes[0].legend(fontsize=8, loc="upper left")
-    fig.suptitle(f"Monte Carlo: Rs {SIP_AMOUNT:,}/month SIP for {SIP_YEARS} years, {N_SIMS:,} block-bootstrap paths of real returns", y=1.0)
+    fig.suptitle(f"SIMULATED — Rs {SIP_AMOUNT:,}/month for {SIP_YEARS} years, {N_SIMS:,} paths resampled from real returns", y=1.0)
     fig.tight_layout()
     fig.savefig(OUT / "06_monte_carlo_nav_projection.png", dpi=150)
     plt.close(fig)
@@ -167,10 +172,10 @@ def main():
     F = frontier(R)
     w60, eq, debt = reference_weights(R, cats)
     rows = []
-    for name, w in [("Max Sharpe (max 40%/fund)", F["w_max"]), ("Min volatility", F["w_min"]), ("60/40 equity/debt reference", w60.values)]:
+    for name, w in [("Max Sharpe (max 40%/fund)", F["w_max"]), ("Min volatility", F["w_min"])]:
         r, v = F["perf"](np.asarray(w))
         rows.append(dict(portfolio=name, ann_mean_return=r, ann_vol=v, sharpe=(r - RF) / v,
-                         **{c: round(x, 3) for c, x in zip(R.columns, w)}))
+                         **{str(c): round(x, 3) for c, x in zip(R.columns, w)}))
     fw = pd.DataFrame(rows)
     fw.round(4).to_csv(PROC / "real_frontier_weights.csv", index=False)
     plot_frontier(R, F, w60, cats)
