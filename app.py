@@ -49,25 +49,41 @@ def table(title, frame, percent=()):
 
 
 def active_finding():
-    styles = question_query(1)
-    if styles.empty:
+    years = question_query(1)
+    if years.empty:
         st.info("Rolling active-fund comparisons require a verified common three-year window.")
         return
-    wins = (styles["share_ahead"] * styles["fund_windows"]).sum() / styles["fund_windows"].sum()
-    st.subheader("Does active beat the index after fund expenses?")
-    st.write(f"Active funds finished ahead in **{wins:.1%}** of {styles.fund_windows.sum():,} "
-             f"matched fund-windows across {styles.funds.sum()} active funds.")
-    chart = px.bar(styles, x="category", y="share_ahead", hover_data=["funds", "fund_windows"],
-                   title="REAL — Share of rolling three-year returns above the Nifty 50 proxy")
-    chart.add_hline(y=0.5, line_dash="dot")
+    st.subheader("How did large-cap funds compare with Nifty 50 by endpoint year?")
+    st.write(f"Four selected large-cap funds across **{years.fund_windows.sum():,}** overlapping "
+             f"three-year fund-windows and **{years.endpoints.sum()}** monthly endpoints. "
+             "The year-by-year comparison shows how strongly the result depends on the period.")
+    chart = px.bar(years, x="endpoint_year", y="unadjusted_share_ahead",
+                   hover_data=["endpoints", "fund_windows"],
+                   title="REAL — Large-cap share ahead of UTI, before the tracking tie rule")
     chart.update_yaxes(tickformat=".0%", range=[0, 1], title="Share of fund-windows")
     chart.update_xaxes(title=None)
     st.plotly_chart(chart)
-    st.caption("Direct-growth NAV returns include fund expenses. The benchmark is a fund, with its own "
-               "expenses and tracking difference. Windows overlap and the Nifty 50 is a broad comparison for mid- and small-cap funds.")
-    st.write("Compare each active style against a style-matched index before drawing a manager-selection conclusion.")
-    with st.expander("REAL — matched comparison by fund"):
-        table("REAL — Rolling three-year comparison by fund", question_query(2), ["mean_excess_cagr", "share_ahead"])
+    st.caption("Direct-growth NAVs include ongoing fund expenses, including the proxy's. Investor taxes and exit loads "
+               "are excluded. The 114 endpoint months span about three three-year horizon lengths, not 456 independent "
+               "observations. Funds also share market exposures. No statistical effective sample size is estimated.")
+    band_years = years.loc[years.band_eligible_windows.gt(0)].copy()
+    if not band_years.empty:
+        band_chart = px.bar(band_years, x="endpoint_year", y=["share_ahead", "share_tied", "share_behind"],
+                            hover_data=["band_eligible_windows"],
+                            title="REAL — Ahead, tied or behind after the four-index-fund tracking band")
+        band_chart.update_yaxes(tickformat=".0%", range=[0, 1], title="Share of band-eligible fund-windows")
+        band_chart.update_layout(legend_title_text="Outcome", xaxis_title=None)
+        st.plotly_chart(band_chart)
+    st.caption("A tie is excess CAGR within the largest absolute same-window CAGR gap between UTI and Nippon, "
+               "HDFC, SBI or Axis Nifty 50 index funds. All four peers must cover both dates. Earlier bands are N/A "
+               "because Axis starts in December 2021. This is an observed comparison envelope, not a significance test.")
+    st.write("Use this selected large-cap sample to discuss period sensitivity. It does not establish manager skill "
+             "or support conclusions about mid, small or flexi cap funds.")
+    with st.expander("REAL — endpoint-year counts and individual comparisons"):
+        table("REAL — Large-cap outcomes by endpoint year", years,
+              ["unadjusted_share_ahead", "share_ahead", "share_tied", "share_behind"])
+        table("REAL — Three-year comparison audit trail", question_query(2),
+              ["fund_cagr", "benchmark_cagr", "excess_cagr", "tracking_band"])
 
 
 def sip_finding():
@@ -75,47 +91,51 @@ def sip_finding():
     if observations.empty:
         st.info("There are no complete shared SIP windows in this snapshot.")
         return
-    active = observations.loc[observations["is_benchmark"].eq(0)].copy()
+    active = observations.copy()
     active["horizon"] = active["years"].astype(str) + " years"
-    st.subheader("How much does SIP outcome depend on entry timing?")
+    st.subheader("How did SIP outcomes vary on matched endpoint months?")
+    st.write(f"Both horizons use the same **{active.window_end.nunique()} endpoint months**, "
+             f"**{active.amfi_code.nunique()} active funds** and **{len(active) // 2} fund-windows per horizon**.")
     chart = px.box(active, x="category", y="sip_xirr", color="horizon", points=False,
                    title="REAL — Historical rolling SIP XIRR by style and holding period")
     chart.update_yaxes(tickformat=".0%", title="Annualized XIRR")
     chart.update_xaxes(title=None)
     st.plotly_chart(chart)
-    st.caption("₹10,000 monthly contributions on shared trading dates. Each window ends on the last "
-               "shared NAV date of a completed month. Recent three-year and ten-year windows cover different historical periods.")
-    st.write("Use the spread across start dates alongside the latest XIRR when discussing a SIP strategy.")
+    st.caption("₹10,000 monthly contributions on shared NAV observation dates. Both horizons end on identical "
+               "scheme/month pairs from July 2024 to November 2026. Holding periods still include different start dates "
+               "and market history. Each box combines four funds and 29 overlapping endpoints within its category.")
+    st.write("Compare ranges within each category. Variation reflects the fund, period and holding horizon together.")
     with st.expander("REAL — sample counts and historical XIRR ranges"):
         table("REAL — Rolling SIP XIRR ranges", question_query(4), ["min_xirr", "mean_xirr", "max_xirr"])
 
 
 def industry_finding(show_tables=False):
-    monthly, annual, seasonal = (question_query(n) for n in (5, 6, 7))
+    monthly, annual, quarterly = (question_query(n) for n in (5, 6, 7))
     leaders, concentration = (question_query(n) for n in (8, 9))
     if monthly.empty or leaders.empty or concentration.empty:
         st.info("The verified SIP and AUM inputs are needed to display industry findings.")
         return
     row = concentration.iloc[0]
-    st.subheader("How have SIP flows and AMC concentration changed?")
+    st.subheader("How did SIP flows change, and how concentrated was AUM in Q4 2025?")
     st.write(f"Monthly SIP contributions reached **₹{monthly.iloc[-1].sip_inflow_crore:,.0f} crore** "
              f"in {monthly.iloc[-1].month}. The top five houses represented **{row.top_5_share_pct:.1f}%** "
              f"of sourced quarter-average assets across {int(row.fund_houses)} houses.")
     chart = make_subplots(rows=2, cols=2, specs=[[{"colspan": 2}, None], [{}, {}]],
-                          subplot_titles=("REAL — Monthly SIP contributions", "REAL — Monthly share of year",
+                          subplot_titles=("REAL — Monthly SIP contributions", "REAL — Same-quarter annual growth",
                                           "REAL — Top five AMC average AUM"))
     chart.add_trace(go.Scatter(x=monthly.month, y=monthly.sip_inflow_crore, mode="lines"), row=1, col=1)
-    chart.add_trace(go.Bar(x=seasonal.calendar_month, y=seasonal.average_share_pct), row=2, col=1)
+    chart.add_trace(go.Bar(x=quarterly.quarter, y=quarterly.yoy_growth_pct), row=2, col=1)
     chart.add_trace(go.Bar(x=leaders.aum_crore, y=leaders.fund_house, orientation="h"), row=2, col=2)
     chart.update_yaxes(title_text="₹ crore", row=1, col=1)
-    chart.update_yaxes(title_text="Mean share (%)", row=2, col=1)
+    chart.update_yaxes(title_text="YoY growth (%)", row=2, col=1)
     chart.update_xaxes(type="category", row=2, col=1)
     chart.update_xaxes(title_text="₹ crore", row=2, col=2)
-    chart.update_layout(showlegend=False, height=535, title="REAL — AMFI SIP flows, calendar pattern and AMC concentration")
+    chart.update_layout(showlegend=False, height=535, title="REAL — AMFI SIP growth and Q4 2025 AMC concentration")
     st.plotly_chart(chart)
     st.caption("SIP sample from January 2022 to December 2025. AUM uses October–December 2025 averages "
-               "excluding domestic fund-of-funds assets. Monthly shares use four complete years.")
-    st.write("Track same-month annual growth and concentration together when interpreting industry expansion.")
+               "excluding domestic fund-of-funds assets. One AUM quarter cannot show a concentration trend. "
+               "No seasonality inference is made from the four-year flow sample.")
+    st.write("Use matched-period annual growth for flows and label the concentration cross-section by quarter.")
     if show_tables:
         table("REAL — Annual SIP contributions and growth", annual)
         table("REAL — Fund-house concentration", concentration)
@@ -149,7 +169,8 @@ def real_funds():
         nav["value"] = nav["nav"] / nav.groupby("amfi_code")["nav"].transform("first") * 100
         st.plotly_chart(px.line(nav, x="nav_date", y="value", color="fund",
                                 title="REAL — Growth of ₹100 from the first displayed NAV"))
-    st.caption("Scorecard horizons use dates shared with the Nifty 50 proxy and omit periods with insufficient history.")
+    st.caption("Scorecard horizons use dates shared with the Nifty 50 proxy and omit periods with insufficient history. "
+               "Proxy-relative alpha and beta describe exposure; they do not establish style-matched manager skill.")
     table("REAL — Direct-growth NAV scorecard", score,
           ["cagr_1y", "cagr_3y", "cagr_5y", "cagr_10y", "ann_vol", "max_drawdown", "alpha_ann_vs_proxy"])
 
@@ -181,8 +202,9 @@ def sandbox():
         st.info("Select a sandbox category to see simulated results.")
         return
     table("SIMULATED — Fund ranking", shown[["scheme_name", "category", "cagr_3y", "cagr_5y",
-                                             "cagr_since_inception", "sharpe_ratio", "fund_score"]],
-          ["cagr_3y", "cagr_5y", "cagr_since_inception"])
+                                             "cagr_since_sample_start", "sharpe_ratio", "fund_score"]].rename(
+                                                 columns={"cagr_since_sample_start": "CAGR since sample start"}),
+          ["cagr_3y", "cagr_5y", "CAGR since sample start"])
     st.plotly_chart(px.scatter(shown, x="max_drawdown", y="cagr_3y", color="category", hover_name="scheme_name",
                                title="SIMULATED — Three-year CAGR versus maximum drawdown"))
     code_names = shown.set_index("amfi_code")["scheme_name"].to_dict()

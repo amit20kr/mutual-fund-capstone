@@ -139,6 +139,8 @@ CREATE TABLE IF NOT EXISTS real_active_window (
     fund_cagr REAL NOT NULL,
     benchmark_cagr REAL NOT NULL,
     excess_cagr REAL NOT NULL,
+    tracking_peer_count INTEGER NOT NULL CHECK (tracking_peer_count BETWEEN 0 AND 4),
+    tracking_band REAL CHECK (tracking_band >= 0),
     PRIMARY KEY (amfi_code, window_end)
 );
 

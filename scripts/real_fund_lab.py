@@ -86,6 +86,8 @@ def window_tables(data):
     if prices.empty:
         raise ValueError("No common NAV dates across the research cohort")
     benchmark = find_benchmark_proxy(eligible)
+    peers = data.loc[data["category"].eq("Index") & data["is_benchmark"].eq(0)]
+    peer_prices = peers.pivot(index="date", columns="amfi_code", values="nav")
     # Use completed months only, avoiding a shorter final month in the distribution.
     complete = prices.loc[prices.index.to_period("M") < prices.index[-1].to_period("M")]
     ends = complete.groupby(complete.index.to_period("M")).tail(1).index
@@ -97,8 +99,15 @@ def window_tables(data):
             start = history.index[history.index.searchsorted(cutoff, side="right") - 1]
             if (cutoff - start).days <= 7:
                 cagr = (history.loc[end] / history.loc[start]) ** (365.25 / (end - start).days) - 1
+                # Exact same start/end observations, with no interpolation or look-ahead.
+                matched = peer_prices.reindex([start, end]).dropna(axis=1)
+                peer_cagr = (matched.iloc[1] / matched.iloc[0]) ** (365.25 / (end - start).days) - 1
+                peer_count = len(peer_cagr)
+                # Symmetric envelope around UTI; unavailable until all four peers have coverage.
+                band = (peer_cagr - cagr[benchmark]).abs().max() if peer_count == 4 else np.nan
                 for code, value in cagr.drop(index=benchmark).items():
-                    active_rows.append((code, start.date(), end.date(), value, cagr[benchmark], value - cagr[benchmark]))
+                    active_rows.append((code, start.date(), end.date(), value, cagr[benchmark],
+                                        value - cagr[benchmark], peer_count, band))
         for years in (3, 10):
             if end - pd.DateOffset(years=years) < history.index[0]:
                 continue
@@ -108,6 +117,7 @@ def window_tables(data):
                     sip_rows.append((code, end.date(), years, value))
     active = pd.DataFrame(active_rows, columns=[
         "amfi_code", "window_start", "window_end", "fund_cagr", "benchmark_cagr", "excess_cagr",
+        "tracking_peer_count", "tracking_band",
     ])
     sip = pd.DataFrame(sip_rows, columns=["amfi_code", "window_end", "years", "sip_xirr"])
     return active, sip

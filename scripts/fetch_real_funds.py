@@ -1,5 +1,6 @@
 """Refresh the complete approved direct-growth universe from mfapi.in."""
 
+import argparse
 import sys
 import time
 from datetime import datetime
@@ -70,12 +71,41 @@ def verify_identity(payload, expected):
         raise ValueError(f"{expected.amfi_code} did not match the approved direct-growth identity")
 
 
-def refresh(universe=UNIVERSE, destination=SNAPSHOT):
+def coverage_regressions(previous, candidate, max_row_loss_fraction=0.01):
+    """Detect loss of a scheme's historical extent or more than 1% of its rows."""
+    if not 0 <= max_row_loss_fraction < 1:
+        raise ValueError("Row-loss tolerance must be in [0, 1)")
+    summaries = []
+    for frame in (previous, candidate):
+        dates = pd.to_datetime(frame["date"], format="%Y-%m-%d", errors="raise")
+        if dates.isna().any() or frame.duplicated(["amfi_code", "date"]).any():
+            raise ValueError("Coverage comparison needs unique, valid scheme/date keys")
+        summaries.append(frame.assign(date=dates).groupby("amfi_code")["date"].agg(["min", "max", "count"]))
+    before, after = summaries
+    issues = []
+    for code, old in before.iterrows():
+        if code not in after.index:
+            issues.append(f"{code}: scheme removed")
+            continue
+        new = after.loc[code]
+        if new["min"] > old["min"]:
+            issues.append(f"{code}: first date moved later ({old['min'].date()} to {new['min'].date()})")
+        if new["max"] < old["max"]:
+            issues.append(f"{code}: last date moved earlier ({old['max'].date()} to {new['max'].date()})")
+        if new["count"] < old["count"] * (1 - max_row_loss_fraction):
+            issues.append(f"{code}: row count shrank ({old['count']} to {new['count']})")
+    return issues
+
+
+def refresh(universe=UNIVERSE, destination=SNAPSHOT, *, allow_restatement=False, restatement_reason=None):
+    if allow_restatement and not (restatement_reason or "").strip():
+        raise ValueError("An intentional restatement requires a non-empty reason")
     schemes = read_universe(universe)
     destination = Path(destination)
+    previous = None
     if destination.exists():
-        previous = set(pd.read_csv(destination, usecols=["amfi_code"])["amfi_code"])
-        if not previous.issubset(schemes["amfi_code"]):
+        previous = pd.read_csv(destination)
+        if not set(previous["amfi_code"]).issubset(schemes["amfi_code"]) and not allow_restatement:
             raise ValueError("The approved universe would remove existing schemes")
 
     as_of = datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -96,14 +126,26 @@ def refresh(universe=UNIVERSE, destination=SNAPSHOT):
     if failures:
         raise ValueError("Required schemes failed validation: " + ", ".join(failures))
     snapshot = pd.concat(frames, ignore_index=True)
+    issues = coverage_regressions(previous, snapshot) if previous is not None else []
+    if issues and not allow_restatement:
+        raise ValueError("History coverage regressed: " + "; ".join(issues))
+    if allow_restatement:
+        print(f"RESTATEMENT: {restatement_reason}. Coverage exceptions: {issues or 'none'}", file=sys.stderr)
     write_csv(snapshot, destination)
     print(f"Published {len(schemes)} verified codes and {len(snapshot):,} raw NAV observations.")
     return snapshot
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--universe", type=Path, default=UNIVERSE)
+    parser.add_argument("--destination", type=Path, default=SNAPSHOT)
+    parser.add_argument("--allow-restatement", action="store_true", help="Permit reviewed history/roster loss")
+    parser.add_argument("--restatement-reason", help="Document why the source revision is intentional")
+    args = parser.parse_args()
     try:
-        refresh()
+        refresh(args.universe, args.destination, allow_restatement=args.allow_restatement,
+                restatement_reason=args.restatement_reason)
     except (requests.RequestException, KeyError, TypeError, ValueError, OSError) as exc:
         print(f"DEGRADED: complete NAV refresh failed. Previous snapshot retained. {exc}", file=sys.stderr)
         return 1

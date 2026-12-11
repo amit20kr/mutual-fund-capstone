@@ -1,0 +1,9 @@
+month,sip_inflow_crore_before,sip_inflow_crore_after,baseline_commit,reference_file
+2022-08,12694,12693,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2022-10,13040,13041,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2023-02,13687,13686,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2023-04,14749,13728,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2024-03,20371,19271,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2024-05,21262,20904,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2025-06,27274,27269,d12f6fa,amfi_sip_contributions_2026-12-11.csv
+2025-11,30200,29445,d12f6fa,amfi_sip_contributions_2026-12-11.csv

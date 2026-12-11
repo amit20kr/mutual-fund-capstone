@@ -170,7 +170,7 @@ def run_metrics(reference_path=None):
             "cagr_1y": annualized_return(nav_series, 1),
             "cagr_3y": annualized_return(nav_series, 3),
             "cagr_5y": annualized_return(nav_series, 5),
-            "cagr_since_inception": annualized_return(nav_series),
+            "cagr_since_sample_start": annualized_return(nav_series),
             "sharpe_ratio": sharpe,
             "sortino_ratio": sortino,
             "alpha": alpha,

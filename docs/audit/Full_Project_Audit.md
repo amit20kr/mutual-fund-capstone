@@ -1,5 +1,7 @@
 # Mutual Fund Analytics Capstone — full project audit
 
+> **Pre-remediation baseline, 10 December 2026.** This report describes the original supplied files before the four repair phases. Its NOT READY verdict is historical. See [the e7c5809 re-audit](Reaudit_e7c5809.md) and [the approved-modification closure](Approved_Modifications.md) for the subsequent status. Paths in the original findings are relative to the original repository root.
+
 **Review date** 10 December 2026  
 **Review basis** Supplied local snapshot, tested on isolated Windows copies  
 **Release verdict** **NOT READY**
