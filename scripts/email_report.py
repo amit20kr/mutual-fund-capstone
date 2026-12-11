@@ -13,7 +13,7 @@ def generate_email_html():
     scorecard_path = base_dir / 'fund_performance' / 'fund_scorecard.csv'
     
     if not scorecard_path.exists():
-        return "<p>Error: fund_scorecard.csv not found. Please run performance analytics first.</p>"
+        return "<p>Error: fund_scorecard.csv not found. Run python scripts/compute_metrics.py first.</p>"
 
     scorecard = pd.read_csv(scorecard_path)
     scorecard = scorecard.sort_values('fund_score', ascending=False)
@@ -33,7 +33,7 @@ def generate_email_html():
         </style>
       </head>
       <body>
-        <h2>Mutual Fund Analytics: Weekly Performance Report</h2>
+        <h2>Mutual Fund Analytics: Weekly SIMULATED ranking</h2>
         <p>Report generated on: {datetime.date.today().strftime('%Y-%m-%d')}</p>
         
         <h3>Top 5 Funds by Overall Score</h3>
@@ -71,7 +71,7 @@ def send_email():
     html_content = generate_email_html()
     
     msg = MIMEMultipart('alternative')
-    msg['Subject'] = f"Mutual Fund Analytics Performance Report - {datetime.date.today()}"
+    msg['Subject'] = f"Mutual Fund Analytics SIMULATED ranking - {datetime.date.today()}"
     msg['From'] = sender_email
     msg['To'] = recipient_email
     

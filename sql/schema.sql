@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS fact_nav (
     amfi_code INTEGER,
     nav_date TEXT,
     nav REAL,
-    daily_return_pct REAL,
+    daily_return REAL,
     FOREIGN KEY (amfi_code) REFERENCES dim_fund(amfi_code),
     FOREIGN KEY (nav_date) REFERENCES dim_date(date_id),
     UNIQUE(amfi_code, nav_date)

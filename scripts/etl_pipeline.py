@@ -44,7 +44,7 @@ def clean_nav_history(df):
 
     df = df.groupby('amfi_code').apply(reindex_group).reset_index(drop=True)
     df.drop_duplicates(subset=['amfi_code', 'date'], inplace=True)
-    df['daily_return_pct'] = df.groupby('amfi_code')['nav'].pct_change() * 100
+    df['daily_return'] = df.groupby('amfi_code')['nav'].pct_change()
     return df
 
 # Fund-master benchmark names -> index_name keys used in 10_benchmark_indices.csv / fact_benchmark.

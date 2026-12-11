@@ -2,17 +2,14 @@
 
 An end-to-end mutual fund analytics project: Python ETL, star-schema SQLite database, SQL analysis, performance and risk metrics, Power BI and Streamlit dashboards, and a validation layer that checks the data against real sources.
 
-> **Read this first: data provenance.** Fund-level NAVs, benchmark indices and investor transactions in the main database are **simulated**. Industry tables (monthly SIP inflows, fund-house AUM) **match AMFI**. A separate **Real Funds Lab** runs the same kinds of analytics on **real NAVs from mfapi.in**. Every claim in this project states which of the two it rests on. Evidence: `reports/Data_Realism_Report.md`.
+> **Read this first: data provenance.** Fund-level NAVs, benchmark indices and investor transactions in the main database are **simulated**. Monthly SIP contribution amounts are reconciled against a versioned AMFI reference. A separate **Real Funds Lab** runs the same kinds of analytics on **real NAVs from mfapi.in**. Every claim in this project states which of the two it rests on. Evidence: `reports/Data_Realism_Report.md`.
 
 ---
 
 ## Quick links (no code needed)
 
-* **Final report:** `reports/Final_Report.pdf` (source: `reports/Final_Report.md`)
-* **Slides:** `reports/Presentation.pptx`
+* **Final report** `reports/Final_Report.md`
 * **Data validation evidence:** `reports/Data_Realism_Report.md`
-* **Dashboard screenshots:** `dashboard/screenshots/`
-* **Charts:** `reports/charts/` (EDA) and `reports/adv_analytics/` (Monte Carlo, Efficient Frontier)
 
 ---
 
@@ -24,9 +21,9 @@ An end-to-end mutual fund analytics project: Python ETL, star-schema SQLite data
 | D2 | SQLite database (star schema) | `data/db/mf_analytics.db`, `sql/schema.sql`, `sql/data_dictionary.md`, `sql/queries.sql` |
 | D3 | EDA | `notebooks/03_eda_analysis.ipynb` |
 | D4 | Performance metrics | `scripts/compute_metrics.py`, `notebooks/04_performance_analytics.ipynb`, `fund_performance/fund_scorecard.csv` |
-| D5 | Interactive dashboard | `dashboard/mf_analytics.pbix` (Power BI), `app.py` (Streamlit, 6 pages) |
+| D5 | Interactive dashboard | `app.py` (Streamlit) |
 | D6 | Advanced analytics | `notebooks/05_advanced_analytics.ipynb`, `scripts/recommender.py`, `scripts/sip_continuity_v2.py` |
-| D7 | Report and slides | `reports/Final_Report.pdf`, `reports/Presentation.pptx` |
+| D7 | Report | `reports/Final_Report.md` |
 
 ## Bonus challenges
 
@@ -53,7 +50,7 @@ An end-to-end mutual fund analytics project: Python ETL, star-schema SQLite data
 
 | Data | Status |
 | :--- | :--- |
-| `03_aum_by_fund_house`, `04_monthly_sip_inflows` | Real: SIP matches AMFI to the crore on 9 checked months; top-5 AMC AUM within 1.2% |
+| `04_monthly_sip_inflows` | REAL contribution amounts, 48/48 months match the frozen AMFI reference at ₹0 crore tolerance. Other fields remain unverified. |\n| `03_aum_by_fund_house` | Supplied input with unverified provenance. |
 | `05_category_inflows`, `06_industry_folio_count` | Not independently verified |
 | `02_nav_history`, `10_benchmark_indices`, `08_investor_transactions` | Simulated: ~0 correlation with real markets, no fat tails, NAV on market holidays |
 | `07_scheme_performance`, `09_portfolio_holdings` | Not independently verified |
@@ -108,5 +105,5 @@ Overview, Fund Performance, SIP Analytics, Advanced, **Data Trust** (real vs sim
 * The Real Funds Lab ships with 5 verified funds (4 equity, 1 money market). Beta and alpha need a benchmark; run `fetch_real_funds.py` to add one.
 * Markowitz uses a 5-year in-sample window with a 40% cap per fund; Monte Carlo assumes the 2021-2026 return pattern repeats.
 * The SIP transaction table is not monthly-regular (only 9% of gaps are 25-35 days), so churn and continuity numbers are method demos.
-* The Power BI file, notebook outputs 03 to 05 and the PDF/PPTX were built before the validation work; `reports/Final_Report.md` is the corrected source. Regenerate the PDF/PPTX from it.
+* Legacy PDF, slides, Power BI and captured notebook outputs were retired. The Phase 0 Git commit preserves the original submission.
 * `email_report.py` does not send mail by default.

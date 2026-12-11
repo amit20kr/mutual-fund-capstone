@@ -54,7 +54,7 @@ GROUP BY city_tier;
 -- 8. Top 5 most volatile funds (using standard deviation of daily returns)
 -- Note: SQLite doesn't have a built-in STDEV function, so we simulate variance
 SELECT amfi_code, 
-       AVG(daily_return_pct * daily_return_pct) - (AVG(daily_return_pct) * AVG(daily_return_pct)) as variance
+       AVG(daily_return * daily_return) - (AVG(daily_return) * AVG(daily_return)) as variance
 FROM fact_nav
 GROUP BY amfi_code
 ORDER BY variance DESC
@@ -66,8 +66,8 @@ FROM fact_sip_industry
 ORDER BY month DESC
 LIMIT 12;
 
--- 10. Funds beating their benchmark (positive alpha)
-SELECT f.scheme_name, p.alpha, p.beta
+-- 10. Positive input-reported performance alpha (unverified methodology)
+SELECT f.scheme_name, p.alpha AS input_reported_alpha, p.beta AS input_reported_beta
 FROM fact_performance p
 JOIN dim_fund f ON p.amfi_code = f.amfi_code
 WHERE p.alpha > 0

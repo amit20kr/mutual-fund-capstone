@@ -35,6 +35,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data" / "processed"
 PERF_DIR = BASE_DIR / "fund_performance"
 
+from data_contracts import annualized_return, write_csv
 
 # ── Metric Functions ──────────────────────────────────────────────────────────
 
@@ -107,8 +108,19 @@ def calculate_max_drawdown(nav_series: pd.Series):
 
 # ── Main Pipeline ─────────────────────────────────────────────────────────────
 
-def run_metrics():
-    """Compute all metrics for all 40 funds and reconcile against existing CSVs."""
+def reconcile_scorecard(scorecard, reference):
+    """Check equality of keys, rows, schema, missing values and metric values."""
+    current = scorecard.copy()
+    current["worst_dd_date"] = pd.to_datetime(current["worst_dd_date"]).dt.strftime("%Y-%m-%d")
+    pd.testing.assert_frame_equal(
+        current.set_index("amfi_code", verify_integrity=True).sort_index(),
+        reference.set_index("amfi_code", verify_integrity=True).sort_index(),
+        check_dtype=False, check_like=True, rtol=0, atol=1e-8,
+    )
+
+
+def run_metrics(reference_path=None):
+    """Publish one scorecard for the synthetic fund master and its NAV history."""
 
     # Load data
     nav_df = pd.read_csv(DATA_DIR / "02_nav_history.csv", parse_dates=["date"])
@@ -117,9 +129,6 @@ def run_metrics():
 
     nav_df = nav_df.sort_values(["amfi_code", "date"])
     nav_df["daily_return"] = nav_df.groupby("amfi_code")["nav"].pct_change()
-
-    # Merge fund metadata
-    fund_bench = fund_master[["amfi_code", "scheme_name", "category", "expense_ratio_pct", "benchmark"]]
 
     # Prepare benchmark returns (use NIFTY100 as default)
     # 10_benchmark_indices.csv is LONG format (date, index_name, close_value): pivot to one column per index
@@ -141,19 +150,6 @@ def run_metrics():
         nav_series = fund_nav["nav"]
         ret_series = fund_nav["daily_return"].dropna()
 
-        # CAGR for multiple horizons
-        last_nav = nav_series.iloc[-1]
-        last_date = nav_series.index[-1]
-        cagrs = {}
-        for label, years in [("1y", 1), ("3y", 3), ("5y", 5)]:
-            cutoff = last_date - pd.DateOffset(years=years)
-            subset = nav_series[nav_series.index >= cutoff]
-            if len(subset) > 1:
-                days = (subset.index[-1] - subset.index[0]).days
-                cagrs[label] = calculate_cagr(subset.iloc[0], subset.iloc[-1], days)
-            else:
-                cagrs[label] = np.nan
-
         sharpe = calculate_sharpe_ratio(ret_series)
         sortino = calculate_sortino_ratio(ret_series)
 
@@ -171,9 +167,10 @@ def run_metrics():
             "scheme_name": info["scheme_name"],
             "category": info["category"],
             "expense_ratio_pct": info["expense_ratio_pct"],
-            "cagr_1y": cagrs["1y"],
-            "cagr_3y": cagrs["3y"],
-            "cagr_5y": cagrs["5y"],
+            "cagr_1y": annualized_return(nav_series, 1),
+            "cagr_3y": annualized_return(nav_series, 3),
+            "cagr_5y": annualized_return(nav_series, 5),
+            "cagr_since_inception": annualized_return(nav_series),
             "sharpe_ratio": sharpe,
             "sortino_ratio": sortino,
             "alpha": alpha,
@@ -182,6 +179,10 @@ def run_metrics():
             "worst_dd_date": worst_date,
         })
 
+    expected = set(fund_master["amfi_code"])
+    actual = {row["amfi_code"] for row in results}
+    if not expected or len(fund_master) != len(results) or expected != actual or set(codes) != expected:
+        raise ValueError("Scorecard coverage differs from fund master or NAV keys")
     scorecard = pd.DataFrame(results)
 
     # Ranking (percentile ranks)
@@ -208,40 +209,22 @@ def run_metrics():
     for _, row in scorecard.head(3).iterrows():
         logging.info(f"  {row['scheme_name']}: score={row['fund_score']:.2f}")
 
-    # ── Reconciliation ────────────────────────────────────────────────────────
-    existing_scorecard = PERF_DIR / "fund_scorecard.csv"
-    if existing_scorecard.exists():
-        ref = pd.read_csv(existing_scorecard)
-        logging.info(f"\n--- Reconciliation against {existing_scorecard.name} ---")
-        merged = ref.merge(scorecard, on="amfi_code", suffixes=("_ref", "_new"))
-        tolerance = 1e-4
-        all_pass = True
-        for col in ["sharpe_ratio", "sortino_ratio", "alpha", "beta"]:
-            ref_col = f"{col}_ref"
-            new_col = f"{col}_new"
-            if ref_col in merged.columns and new_col in merged.columns:
-                diff = (merged[ref_col] - merged[new_col]).abs()
-                max_diff = diff.max()
-                if max_diff > tolerance:
-                    logging.warning(f"  {col}: max diff = {max_diff:.6f} EXCEEDS tolerance {tolerance}")
-                    all_pass = False
-                else:
-                    logging.info(f"  {col}: max diff = {max_diff:.8f} ✓")
+    if reference_path is not None:
+        reconcile_scorecard(scorecard, pd.read_csv(reference_path))
+        logging.info("Reconciled all scorecard rows and fields against %s.", reference_path)
 
-        if all_pass:
-            logging.info("[SUCCESS] All metrics reconciled within tolerance!")
-        else:
-            logging.warning("[WARNING] Some metrics exceeded tolerance — review needed.")
-    else:
-        logging.info("No existing scorecard found for reconciliation — skipping.")
-
-    # ── Export returns_computed.csv ────────────────────────────────────────────
     returns_out = nav_df[["date", "amfi_code", "daily_return"]].dropna()
-    returns_out.to_csv(DATA_DIR / "returns_computed.csv", index=False)
+    write_csv(returns_out, DATA_DIR / "returns_computed.csv")
+    write_csv(scorecard, PERF_DIR / "fund_scorecard.csv")
     logging.info(f"Exported returns_computed.csv ({len(returns_out)} rows)")
 
     logging.info("compute_metrics.py completed successfully.")
+    return scorecard
 
 
 if __name__ == "__main__":
-    run_metrics()
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, help="Compare to an explicitly selected scorecard before publishing")
+    run_metrics(parser.parse_args().reference)

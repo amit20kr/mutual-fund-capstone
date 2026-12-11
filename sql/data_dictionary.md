@@ -37,7 +37,7 @@ Daily Net Asset Value (NAV) history for all schemes. Reindexed to business days.
 * `amfi_code` (INTEGER, Foreign Key): References `dim_fund`.
 * `nav_date` (TEXT, Foreign Key): References `dim_date`.
 * `nav` (REAL): Net Asset Value on the given date.
-* `daily_return_pct` (REAL): Day-over-day percentage change in NAV.
+* `daily_return` (REAL): Day-over-day change in NAV as a decimal fraction.
 
 ### `fact_transactions`
 Individual investor transactions (SIPs, Lumpsums, Redemptions).

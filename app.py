@@ -116,7 +116,7 @@ if page == "🏠 Overview":
         c3.metric("Avg Sharpe", f"{filtered['sharpe_ratio'].mean():.2f}")
         c4.metric("Avg Expense Ratio", f"{filtered['expense_ratio_pct'].mean():.2f}%")
 
-        st.subheader("Fund Scorecard")
+        st.subheader("SIMULATED — Fund Scorecard")
         display_cols = ["scheme_name", "category", "expense_ratio_pct",
                         "cagr_1y", "cagr_3y", "sharpe_ratio", "fund_score"]
         st.dataframe(
@@ -129,13 +129,13 @@ if page == "🏠 Overview":
             use_container_width=True,
         )
 
-        st.subheader("Risk vs Return")
+        st.subheader("SIMULATED — Risk vs Return")
         # Bubble sizes must be >= 0; some funds have a negative Sharpe, so floor the size (hover shows the real value)
         fig = px.scatter(
             filtered.assign(sharpe_bubble=filtered["sharpe_ratio"].clip(lower=0.05)),
             x="max_drawdown", y="cagr_3y", color="category",
             hover_name="scheme_name", size="sharpe_bubble", hover_data={"sharpe_ratio": ":.2f", "sharpe_bubble": False},
-            title="3Y CAGR vs Max Drawdown (bubble size = Sharpe Ratio, floored at 0.05)",
+            title="SIMULATED — 3Y CAGR vs Max Drawdown (bubble size = Sharpe Ratio, floored at 0.05)",
         )
         st.plotly_chart(fig, use_container_width=True)
 
@@ -152,24 +152,24 @@ elif page == "📈 Fund Performance":
         col1, col2 = st.columns(2)
 
         with col1:
-            st.subheader("Sharpe Ratio Comparison")
+            st.subheader("SIMULATED — Sharpe Ratio Comparison")
             top_sharpe = filtered.nlargest(15, "sharpe_ratio")
             fig = px.bar(
                 top_sharpe, x="sharpe_ratio", y="scheme_name", orientation="h",
-                color="category", title="Top 15 Funds by Sharpe Ratio"
+                color="category", title="SIMULATED — Top 15 Funds by Sharpe Ratio"
             )
             fig.update_layout(yaxis={"categoryorder": "total ascending"})
             st.plotly_chart(fig, use_container_width=True)
 
         with col2:
-            st.subheader("3Y CAGR by Category")
+            st.subheader("SIMULATED — 3Y CAGR by Category")
             fig2 = px.box(
                 filtered, x="category", y="cagr_3y",
-                color="category", title="3Y CAGR Distribution by Category"
+                color="category", title="SIMULATED — 3Y CAGR Distribution by Category"
             )
             st.plotly_chart(fig2, use_container_width=True)
 
-        st.subheader("NAV Trend (Filtered Date Range)")
+        st.subheader("SIMULATED — NAV Trend (Filtered Date Range)")
         nav_df = load_from_db(
             f"SELECT amfi_code, nav_date as date, nav FROM fact_nav "
             f"WHERE nav_date >= '{date_start}' AND nav_date <= '{date_end}'"
@@ -181,7 +181,7 @@ elif page == "📈 Fund Performance":
             )
             fig3 = px.line(
                 nav_filtered, x="date", y="nav", color="scheme_name",
-                title=f"NAV Trend ({date_start} to {date_end})"
+                title=f"SIMULATED — NAV Trend ({date_start} to {date_end})"
             )
             fig3.update_layout(showlegend=len(filtered) <= 10)
             st.plotly_chart(fig3, use_container_width=True)
@@ -199,31 +199,31 @@ elif page == "💸 SIP Analytics":
     cat_df = load_from_db("SELECT * FROM fact_category_inflows")
 
     if not sip_df.empty:
-        st.subheader("Monthly SIP Inflows (₹ Crore)")
+        st.subheader("REAL — Monthly SIP Inflows (₹ Crore)")
         fig = px.line(sip_df, x="month", y="sip_inflow_crore",
-                      markers=True, title="Monthly SIP Inflows")
+                      markers=True, title="REAL — Monthly SIP Inflows")
         st.plotly_chart(fig, use_container_width=True)
 
         c1, c2 = st.columns(2)
         with c1:
-            st.subheader("Active SIP Accounts vs Inflows")
+            st.subheader("SIMULATED — Unverified Active SIP Accounts vs Inflows")
             fig2 = px.scatter(sip_df, x="active_sip_accounts_crore", y="sip_inflow_crore",
-                              text="month", title="Accounts vs Inflows Correlation")
+                              text="month", title="SIMULATED — Unverified Accounts vs Inflows Correlation")
             st.plotly_chart(fig2, use_container_width=True)
         with c2:
-            st.subheader("YoY SIP Growth %")
+            st.subheader("REAL — YoY SIP Growth %")
             fig3 = px.bar(sip_df.dropna(subset=["yoy_growth_pct"]),
                           x="month", y="yoy_growth_pct",
-                          title="Year-on-Year SIP Growth")
+                          title="REAL — Year-on-Year SIP Growth")
             st.plotly_chart(fig3, use_container_width=True)
 
     if not cat_df.empty:
-        st.subheader("Category-wise Net Inflows (Heatmap)")
+        st.subheader("SIMULATED — Unverified Category-wise Net Inflows (Heatmap)")
         pivot = cat_df.pivot_table(index="category", columns="month",
                                    values="net_inflow_crore", aggfunc="sum")
         fig4 = px.imshow(
             pivot, color_continuous_scale="RdYlGn",
-            title="Category Inflows by Month (₹ Crore)", aspect="auto"
+            title="SIMULATED — Unverified Category Inflows by Month (₹ Crore)", aspect="auto"
         )
         st.plotly_chart(fig4, use_container_width=True)
 
@@ -238,32 +238,32 @@ elif page == "🔬 Advanced":
     rs_df   = load_csv("rolling_sharpe_90d.csv")
 
     if not var_df.empty:
-        st.subheader("VaR / CVaR by Fund")
+        st.subheader("SIMULATED — VaR / CVaR by Fund")
         var_sorted = var_df.sort_values("VaR_95")
         fig = px.bar(
             var_sorted, x="VaR_95", y="scheme_name", orientation="h",
             color="VaR_95", color_continuous_scale="RdBu",
-            title="95% Daily VaR (Most Negative = Highest Risk)"
+            title="SIMULATED — 95% Daily VaR (Most Negative = Highest Risk)"
         )
         fig.update_layout(yaxis={"categoryorder": "total ascending"})
         st.plotly_chart(fig, use_container_width=True)
 
     if not rs_df.empty:
-        st.subheader("90-Day Rolling Sharpe Ratio (Top 5 Funds)")
+        st.subheader("SIMULATED — 90-Day Rolling Sharpe Ratio (Top 5 Funds)")
         rs_df["date"] = pd.to_datetime(rs_df["date"])
         rs_melt = rs_df.melt(id_vars="date", var_name="AMFI Code", value_name="Rolling Sharpe")
         fig2 = px.line(rs_melt, x="date", y="Rolling Sharpe", color="AMFI Code",
-                       title="90-Day Rolling Sharpe Ratio")
+                       title="SIMULATED — 90-Day Rolling Sharpe Ratio")
         fig2.add_hline(y=0, line_dash="dash", line_color="black")
         st.plotly_chart(fig2, use_container_width=True)
 
     if not hhi_df.empty:
-        st.subheader("Sector Concentration (HHI) by Fund")
+        st.subheader("SIMULATED — Sector Concentration (HHI) by Fund")
         fig3 = px.bar(
             hhi_df.sort_values("HHI", ascending=False),
             x="HHI", y="scheme_name", orientation="h",
             color="HHI", color_continuous_scale="Purples",
-            title="HHI Score (Higher = More Sector Concentrated)"
+            title="SIMULATED — HHI Score (Higher = More Sector Concentrated)"
         )
         fig3.update_layout(yaxis={"categoryorder": "total ascending"})
         st.plotly_chart(fig3, use_container_width=True)
@@ -311,9 +311,9 @@ elif page == "🛡️ Data Trust":
         real_ret = (live[live["amfi_code"].isin(eq_ids)]
                     .groupby("amfi_code")["nav"].pct_change().dropna() * 100)
         syn_ret = load_from_db(
-            "SELECT n.daily_return_pct AS ret FROM fact_nav n "
+            "SELECT n.daily_return * 100 AS ret FROM fact_nav n "
             "JOIN dim_fund f ON f.amfi_code = n.amfi_code "
-            "WHERE f.category = 'Equity' AND n.daily_return_pct IS NOT NULL"
+            "WHERE f.category = 'Equity' AND n.daily_return IS NOT NULL"
         )["ret"]
         dist = pd.concat([
             pd.DataFrame({"ret": real_ret.values, "source": "Real (mfapi.in)"}),
@@ -332,7 +332,7 @@ elif page == "🛡️ Data Trust":
         st.subheader("Known market-event days")
         events = {"2022-06-13": "Jun-2022 selloff", "2024-06-04": "Election-result crash", "2025-04-07": "US tariff selloff"}
         syn_ev = load_from_db(
-            "SELECT n.nav_date AS d, AVG(n.daily_return_pct) AS simulated_equity_avg_pct FROM fact_nav n "
+            "SELECT n.nav_date AS d, AVG(n.daily_return) * 100 AS simulated_equity_avg_pct FROM fact_nav n "
             "JOIN dim_fund f ON f.amfi_code = n.amfi_code WHERE f.category = 'Equity' "
             "AND n.nav_date IN ('2022-06-13','2024-06-04','2025-04-07') GROUP BY n.nav_date"
         ).set_index("d")
@@ -376,7 +376,7 @@ elif page == "📡 Real Funds Lab":
     k2.metric("Earliest history", str(sc["history_start"].min()))
     k3.metric("Latest NAV date", str(sc["last_date"].max()))
 
-    st.subheader("Scorecard (real NAVs)")
+    st.subheader("REAL — Scorecard (real NAVs)")
     show = [c for c in ["fund", "category", "cagr_1y", "cagr_3y", "cagr_5y", "cagr_10y", "ann_vol", "sharpe",
                         "sortino", "max_drawdown", "beta", "alpha_ann", "corr_vs_benchmark"] if c in sc.columns]
     st.dataframe(sc[show], use_container_width=True, hide_index=True)
@@ -393,14 +393,14 @@ elif page == "📡 Real Funds Lab":
     if len(sub):
         sub["growth_of_100"] = sub.groupby("fund")["nav"].transform(lambda x: 100 * x / x.iloc[0])
         sub["drawdown_pct"] = sub.groupby("fund")["nav"].transform(lambda x: (x / x.cummax() - 1) * 100)
-        st.subheader("Growth of ₹100")
+        st.subheader("REAL — Growth of ₹100")
         st.plotly_chart(px.line(sub, x="date", y="growth_of_100", color="fund"), use_container_width=True)
-        st.subheader("Drawdown from previous peak (%)")
+        st.subheader("REAL — Drawdown from previous peak (%)")
         st.plotly_chart(px.line(sub, x="date", y="drawdown_pct", color="fund"), use_container_width=True)
 
     sip_p = proc / "real_sip_xirr.csv"
     if sip_p.exists():
-        st.subheader("₹10,000 monthly SIP vs lump-sum (real NAVs)")
+        st.subheader("REAL — ₹10,000 monthly SIP vs lump-sum (real NAVs)")
         sip = pd.read_csv(sip_p)
         w = st.radio("SIP window (years)", sorted(sip["window_years"].unique()), horizontal=True, index=1)
         sw = sip[sip["window_years"] == w].melt(id_vars="fund", value_vars=["sip_xirr", "lumpsum_cagr"],
@@ -413,22 +413,22 @@ elif page == "📡 Real Funds Lab":
 
     roll_p = proc / "real_rolling_returns.csv"
     if roll_p.exists():
-        st.subheader("Rolling 3-year returns: how bad can a 3-year holding be?")
+        st.subheader("REAL — Rolling 3-year returns: how bad can a 3-year holding be?")
         st.dataframe(pd.read_csv(roll_p), use_container_width=True, hide_index=True)
 
     c1, c2 = st.columns(2)
     corr_p, cal_p = proc / "real_correlation.csv", proc / "real_calendar_year_returns.csv"
     if corr_p.exists():
-        c1.subheader("Real return correlation")
+        c1.subheader("REAL — Real return correlation")
         c1.plotly_chart(px.imshow(pd.read_csv(corr_p, index_col=0), text_auto=".2f", zmin=-1, zmax=1,
                                   color_continuous_scale="RdBu_r"), use_container_width=True)
     if cal_p.exists():
-        c2.subheader("Calendar-year returns (first and last year partial)")
+        c2.subheader("REAL — Calendar-year returns (first and last year partial)")
         c2.plotly_chart(px.imshow(pd.read_csv(cal_p, index_col=0).T * 100, text_auto=".0f",
                                   color_continuous_scale="RdYlGn", aspect="auto"), use_container_width=True)
 
     adv = BASE_DIR / "reports" / "adv_analytics"
-    st.subheader("Markowitz frontier and Monte Carlo SIP projection (real NAVs)")
+    st.subheader("REAL — Markowitz frontier and Monte Carlo SIP projection (real NAVs)")
     for img in ["07_markowitz_efficient_frontier.png", "06_monte_carlo_nav_projection.png"]:
         if (adv / img).exists():
             st.image(str(adv / img), use_container_width=True)
@@ -439,7 +439,7 @@ elif page == "📡 Real Funds Lab":
                "A method demonstration, not advice.")
 
     if len(adj_log):
-        st.subheader("Data-quality log: NAV unit changes back-adjusted")
+        st.subheader("REAL — Data-quality log: NAV unit changes back-adjusted")
         st.dataframe(adj_log, use_container_width=True, hide_index=True)
 
 st.sidebar.markdown("---")

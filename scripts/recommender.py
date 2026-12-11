@@ -75,7 +75,8 @@ def recommend_funds(risk_level: str, top_n: int = 5) -> pd.DataFrame:
     elif risk_level == "High":
         # Aggressive: Small/Mid Cap equity, highest CAGR
         candidates = df[
-            (df["category"] == "Equity")
+            (df["category"] == "Equity") &
+            df["sub_category"].str.contains(r"small|mid", case=False, na=False)
         ].copy()
         candidates = candidates.sort_values("cagr_3y", ascending=False)
 
@@ -102,7 +103,7 @@ def main():
     """Run the recommender for all three risk levels and print results."""
     for level in ["Low", "Moderate", "High"]:
         logging.info(f"\n{'='*60}")
-        logging.info(f"  Recommendations for {level.upper()} risk investors")
+        logging.info(f"  SIMULATED ranking for the {level.upper()} risk profile")
         logging.info(f"{'='*60}")
         recs = recommend_funds(level)
         if recs.empty:
@@ -116,7 +117,7 @@ def main():
                     f"Sharpe: {row['sharpe_ratio']:.3f} | "
                     f"Max DD: {row['max_drawdown']:.1%}"
                 )
-    logging.info("\nRecommender completed.")
+    logging.info("\nSimulated ranking completed.")
 
 
 if __name__ == "__main__":
