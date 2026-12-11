@@ -1,0 +1,25 @@
+# Python virtual environment
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Deprecated archive (not part of submission)
+_archive_old_db/
+
+# Unused files archive
+_unused_files/
+
+# SQLite WAL side files (schema.sql enables WAL) and pipeline logs
+*.db-wal
+*.db-shm
+data/logs/

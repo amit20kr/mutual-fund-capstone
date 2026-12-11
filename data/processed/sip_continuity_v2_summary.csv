@@ -1,0 +1,7 @@
+metric,value
+sip_investors,4762.0
+share_of_sip_gaps_in_monthly_window_25_35d,0.0904
+median_gap_days,60.0
+fixed_35d_rule_at_risk_share_all_sip_investors,0.7394
+investors_with_3plus_sips_assessable,3347.0
+new_rule_at_risk_share_among_assessable,0.2674
