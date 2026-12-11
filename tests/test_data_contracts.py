@@ -14,7 +14,7 @@ import compute_metrics
 import etl_pipeline
 import fetch_real_funds
 from data_contracts import SIP_TOLERANCE_CRORE, annualized_return, reconcile_sip
-from real_fund_lab import adjust_unit_changes, load_real_navs
+from real_fund_lab import SIP_AMOUNT, adjust_unit_changes, load_real_navs
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data/db/mf_analytics.db"
@@ -169,6 +169,7 @@ def read_queries(connection):
 
 def test_frozen_demo_and_resume_numbers_are_pinned():
     """A reviewed new snapshot requires deliberately updating these claim contracts."""
+    assert SIP_AMOUNT == 10_000
     raw = pd.read_csv(ROOT / "data/raw/real_funds_nav.csv")
     assert (raw.amfi_code.nunique(), len(raw)) == (21, 68_979)
     assert set(raw.retrieved_on) == {"2026-12-11"}
@@ -223,6 +224,25 @@ def test_tracking_band_reconciles_to_four_same_window_index_funds():
         outcome = "Tie" if abs(window.excess_cagr) <= expected else ("Ahead" if window.excess_cagr > 0 else "Behind")
         assert window.outcome == outcome
     assert rows.loc[rows.tracking_band.notna(), "window_end"].min() == "2024-12-31"
+
+
+def test_tracking_ties_include_boundaries_and_exclude_missing_bands():
+    statements = (ROOT / "sql/queries.sql").read_text(encoding="utf-8").split(";")
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.execute("CREATE TABLE real_scheme(amfi_code, fund, category)")
+        connection.execute("INSERT INTO real_scheme VALUES (1, 'Fixture', 'Large cap')")
+        connection.execute("CREATE TABLE real_active_window(amfi_code, window_start, window_end, "
+                           "fund_cagr, benchmark_cagr, excess_cagr, tracking_peer_count, tracking_band)")
+        for month, excess in enumerate([-0.003, -0.002, 0, 0.002, 0.003, 0.003], 1):
+            band, peers = (0.002, 4) if month < 6 else (None, 3)
+            connection.execute("INSERT INTO real_active_window VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                               (1, f"2020-{month:02}-01", f"2023-{month:02}-01", 0.1 + excess,
+                                0.1, excess, peers, band))
+        detail = pd.read_sql_query(statements[1], connection)
+        summary = pd.read_sql_query(statements[0], connection).iloc[0]
+    assert detail.outcome.tolist() == ["Behind", "Tie", "Tie", "Tie", "Ahead", "N/A"]
+    assert summary.band_eligible_windows == 5
+    assert [summary.share_ahead, summary.share_tied, summary.share_behind] == pytest.approx([0.2, 0.6, 0.2])
 
 
 def test_shorter_provider_histories_preserved_unless_explicitly_restated(tmp_path, monkeypatch):
